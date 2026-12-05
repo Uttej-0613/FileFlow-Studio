@@ -1,0 +1,24 @@
+export const TEXT_LIMIT=2*1024*1024;
+const OUTPUT_LIMIT=16*1024*1024, encoder=new TextEncoder();
+function boundedJoin(parts, separator){let size=0, out=[];const sepBytes=encoder.encode(separator).length;for(const part of parts){size+=encoder.encode(part).length+(out.length?sepBytes:0);if(size>OUTPUT_LIMIT)throw Error('Output exceeds 16 MB.');out.push(part);}return out.join(separator);}
+
+export function parseCSV(text){
+ if(typeof text!=='string'||text.length>TEXT_LIMIT)throw Error('Input exceeds text limit.');
+ text=text.replace(/^\uFEFF/,'');if(!text.length)throw Error('CSV is empty.');
+ const rows=[];let row=[],cell='',state='start';
+ const push=()=>{row.push(cell);cell='';state='start';if(row.length>1000)throw Error('CSV exceeds 1,000 columns.');};
+ const end=()=>{push();rows.push(row);row=[];if(rows.length>50000)throw Error('CSV exceeds 50,000 rows.');};
+ for(let i=0;i<text.length;i++){const c=text[i];if(state==='quoted'){if(c==='"'){if(text[i+1]==='"'){cell+='"';i++;}else state='closed';}else cell+=c;continue;}
+  if(c===','){push();continue;}if(c==='\r'||c==='\n'){if(c==='\r'&&text[i+1]==='\n')i++;end();continue;}
+  if(state==='closed')throw Error('Unexpected character after closing quote.');if(c==='"'){if(state!=='start')throw Error('Unexpected quote in unquoted field.');state='quoted';}else{cell+=c;state='plain';}}
+ if(state==='quoted')throw Error('Unclosed quoted CSV field.');if(row.length||state!=='start'||cell.length||!rows.length)end();
+ return rows;
+}
+export function table(text,{allowBlank=false}={}){const [header,...rest]=parseCSV(text);if(!header.every(h=>h.trim())||new Set(header).size!==header.length)throw Error('CSV requires unique non-empty headers.');const rows=allowBlank?rest.filter(r=>r.some(c=>c.trim())):rest;if(rows.some(r=>r.length!==header.length))throw Error('CSV rows must match the header column count.');return {header,rows};}
+export function serializeCSV(rows,protect=true){return boundedJoin((function*(){for(const r of rows)yield r.map(v=>{let s=v==null?'':String(v);if(protect&&/^(?:[\s\uFEFF]*[=+\-@]|[\t\r\n])/.test(s))s="'"+s;return /[",\r\n]/.test(s)?'"'+s.replaceAll('"','""')+'"':s;}).join(',');})(),'\r\n');}
+export function csvToJSON(text){const {header,rows}=table(text);return rows.length?'[\n'+boundedJoin((function*(){for(const r of rows)yield JSON.stringify(Object.fromEntries(header.map((h,i)=>[h,r[i]])),null,2).split('\n').map(l=>'  '+l).join('\n');})(),',\n')+'\n]':'[]';}
+export function jsonToCSV(text,protect=true){const data=JSON.parse(text);if(!Array.isArray(data)||!data.length||data.length>50000||data.some(r=>!r||typeof r!=='object'||Array.isArray(r)))throw Error('Provide a non-empty JSON array of flat objects (up to 50,000).');const header=[...new Set(data.flatMap(r=>Object.keys(r)))];if(!header.length||header.length>1000||header.some(h=>!h.trim()))throw Error('Invalid or excessive JSON keys.');if(data.length*header.length>2_000_000)throw Error('Expanded CSV exceeds 2 million cells. Split the input.');const rows=data.map(r=>header.map(k=>{const v=Object.hasOwn(r,k)?r[k]:null;if(v!==null&&typeof v==='object')throw Error('Nested JSON values are not supported.');return v;}));return serializeCSV([header,...rows],protect);}
+export function dedupeCSV(text,protect=true){const {header,rows}=table(text);const seen=new Set();const result=rows.filter(r=>{const k=JSON.stringify(r);if(seen.has(k))return false;seen.add(k);return true;});return {text:serializeCSV([header,...result],protect),removed:rows.length-result.length};}
+export function cleanCSV(text,protect=true){const {header,rows}=table(text,{allowBlank:true});const h=header.map(c=>c.trim());if(new Set(h).size!==h.length)throw Error('Trimming would create duplicate headers.');return serializeCSV([h,...rows.map(r=>r.map(c=>c.trim()))],protect);}
+export function countWords(text){const words=text.match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu)||[];return {words:words.length,characters:[...text].length,lines:text.length?text.split(/\r\n|\r|\n/).length:0};}
+export function summarize(text,count=3){if(!Number.isInteger(count)||count<1||count>10)throw Error('Choose 1–10 sentences.');const sentences=text.trim().match(/[^.!?]+[.!?]*|[.!?]+/g)?.map(s=>s.trim()).filter(Boolean)||[];if(!sentences.length)throw Error('Enter text to summarize.');const stop=new Set('the a an and or to of in on for is are was were be been it that this with as by at from not but you your they their we our'.split(' '));const tokenize=s=>(s.toLowerCase().match(/[\p{L}\p{N}]+/gu)||[]).filter(w=>w.length>2&&!stop.has(w));const freq=new Map();for(const w of tokenize(text))freq.set(w,(freq.get(w)||0)+1);return sentences.map((s,i)=>{const words=tokenize(s);return {s,i,score:words.reduce((n,w)=>n+(freq.get(w)||0),0)/Math.max(1,words.length)};}).sort((a,b)=>b.score-a.score||a.i-b.i).slice(0,count).sort((a,b)=>a.i-b.i).map(x=>x.s).join(' ');}

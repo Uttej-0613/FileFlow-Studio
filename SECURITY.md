@@ -1,0 +1,5 @@
+# Security
+
+This initial release processes selected files locally. There is no upload API. The local development server binds to loopback only. The optional companion uses local Python and Tesseract; keep those tools patched. Untrusted files can still exploit decoder/parser bugs or exhaust memory. Do not use the application as a high-assurance document sanitization tool.
+
+Report suspected vulnerabilities privately via GitHub's security reporting feature if enabled, or contact the repository maintainer without including sensitive file contents. Include reproduction steps and affected version. Do not post exploitable details in public issues before a fix is available.

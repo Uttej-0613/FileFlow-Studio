@@ -1,0 +1,11 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {DEFAULT,validateWorkflow,fitSize,outputName,crc32,makeZip,bytesLabel} from '../site/core.js';
+test('valid default workflow',()=>assert.deepEqual(validateWorkflow(DEFAULT),DEFAULT));
+test('rejects unknown steps and invalid dimensions',()=>{for(const steps of [[{type:'exec'}],[{type:'resize',width:0,height:1}],[{type:'rotate',degrees:45}]])assert.throws(()=>validateWorkflow({...DEFAULT,steps}));});
+test('rejects invalid format, quality, paths and versions',()=>{for(const w of [{format:'image/svg+xml'},{quality:101},{prefix:'../'},{version:2}])assert.throws(()=>validateWorkflow({...DEFAULT,...w}));});
+test('resize fits without upscaling',()=>{assert.deepEqual(fitSize(4000,2000,1000,1000),[1000,500]);assert.deepEqual(fitSize(100,200,1000,1000),[100,200]);assert.deepEqual(fitSize(1,10000,1,1),[1,1]);});
+test('output names sanitize paths and avoid case-insensitive collisions',()=>{const used=new Set();assert.equal(outputName('A.jpg',DEFAULT,used),'A-processed.webp');assert.equal(outputName('a.png',DEFAULT,used),'a-processed-2.webp');assert.equal(outputName('../x.jpg',DEFAULT,used),'_x-processed.webp');});
+test('reserved Windows name',()=>assert.equal(outputName('CON.jpg',{...DEFAULT,suffix:''},new Set()),'_CON.webp'));
+test('CRC32 standard check vector',()=>assert.equal(crc32(new TextEncoder().encode('123456789')),0xcbf43926));
+test('ZIP headers and UTF-8 filename',async()=>{const zip=await makeZip([{name:'é.png',blob:new Blob(['abc'])}]);const b=new Uint8Array(await zip.arrayBuffer()),d=new DataView(b.buffer);assert.equal(d.getUint32(0,true),0x04034b50);assert.equal(d.getUint16(6,true),0x800);assert.equal(d.getUint32(14,true),0x352441c2);assert.equal(d.getUint32(b.length-22,true),0x06054b50);assert.equal(d.getUint16(b.length-12,true),1);});
+test('ZIP rejects unsafe or duplicate names',async()=>{for(const names of [['../a'],['A','a'],[]])await assert.rejects(makeZip(names.map(name=>({name,blob:new Blob(['x'])}))));});
+test('byte formatting',()=>assert.equal(bytesLabel(1024),'1.0 KB'));
