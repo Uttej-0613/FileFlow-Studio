@@ -23,28 +23,32 @@ export function imageHeader(bytes){
  }
  throw Error('Unsupported or corrupt image. Choose a static JPEG, PNG or WebP file.');
 }
-function canvas(w,h){if(w*h>LIMITS.pixels||Math.max(w,h)>LIMITS.maxSide)throw Error('Output exceeds canvas safety limit. Choose smaller dimensions.');const c=document.createElement('canvas');c.width=w;c.height=h;const ctx=c.getContext('2d');if(!ctx)throw Error('Canvas unavailable.');return [c,ctx];}
+function canvas(w,h){if(w*h>LIMITS.pixels||Math.max(w,h)>LIMITS.maxSide)throw Error('Output exceeds canvas safety limit. Choose smaller dimensions.');const c=typeof document==='undefined'?new OffscreenCanvas(w,h):document.createElement('canvas');c.width=w;c.height=h;const ctx=c.getContext('2d');if(!ctx)throw Error('Canvas unavailable.');return [c,ctx];}
 function release(c){c.width=c.height=1;}
-function encode(c,format,quality){return new Promise((resolve,reject)=>c.toBlob(b=>{if(!b||b.type!==format)reject(Error('Browser cannot encode selected format. Try JPEG or PNG.'));else resolve(b);},format,quality/100));}
+function encode(c,format,quality){if(typeof c.convertToBlob==='function')return c.convertToBlob({type:format,quality:quality/100}).then(b=>{if(!b||b.type!==format)throw Error('Browser cannot encode selected format. Try JPEG or PNG.');return b;});return new Promise((resolve,reject)=>c.toBlob(b=>{if(!b||b.type!==format)reject(Error('Browser cannot encode selected format. Try JPEG or PNG.'));else resolve(b);},format,quality/100));}
 export async function processImage(file,w,{preview=false}={}){
  if(file.size>LIMITS.fileBytes)throw Error('File exceeds 64 MiB.');
  const header=imageHeader(new Uint8Array(await file.arrayBuffer()));
- let bitmap,c,optimized=false;
+ const ext=file.name?.split('.').pop().toLowerCase(),expected=ext==='jpg'||ext==='jpeg'?'image/jpeg':ext==='png'?'image/png':ext==='webp'?'image/webp':null;
+ if(expected&&expected!==header.format||file.type&&file.type!=='application/octet-stream'&&file.type!==header.format)throw Error('File extension or MIME type does not match image contents.');
+ let bitmap,c,optimized=false,before=null;
  try{
    try{bitmap=await createImageBitmap(file,{imageOrientation:'from-image'});}catch{throw Error('Image could not be decoded. Check that it opens in your photo viewer.');}
    const original=[bitmap.width,bitmap.height];if(original[0]*original[1]>LIMITS.inputPixels)throw Error('Decoded image exceeds the 100 MP input safety limit.');
+   if(preview){const [small,ctx]=canvas(...fitSize(...original,160,160));try{ctx.drawImage(bitmap,0,0,small.width,small.height);before=await encode(small,'image/png',100);}catch{}finally{release(small);}}
    // First resize/crop directly from the decoded source; do not allocate a full-size canvas.
    let ops=w.steps.slice(),first=ops[0],width=original[0],height=original[1],source=null;
    if(first?.type==='crop'){if(first.x+first.width>width||first.y+first.height>height)throw Error('Crop extends outside the image.');source=[first.x,first.y,first.width,first.height];width=first.width;height=first.height;ops.shift();}
-   else if(first?.type==='resize'){[width,height]=fitSize(width,height,first.width,first.height);ops.shift();}
+   else if(first?.type==='resize'){[width,height]=first.stretch?[first.width,first.height]:fitSize(width,height,first.width,first.height);ops.shift();}
    const dims=boundedSize(width,height);optimized=dims[0]!==width||dims[1]!==height;
    // Never silently change coordinates for a later crop in a multi-step workflow.
    if(optimized&&ops.some(s=>s.type==='crop'))throw Error('Large image workflow: add Resize or Crop as the first step so crop coordinates remain predictable.');
    let ctx;[c,ctx]=canvas(...dims);ctx.imageSmoothingQuality='high';if(source)ctx.drawImage(bitmap,...source,0,0,...dims);else ctx.drawImage(bitmap,0,0,...dims);bitmap.close();bitmap=null;
    for(const step of ops){
+     if(step.type==='encode'){const x=c.getContext('2d');if(step.format==='image/jpeg'){x.globalCompositeOperation='destination-over';x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.globalCompositeOperation='source-over';}const intermediate=await encode(c,step.format,step.quality);const b=await createImageBitmap(intermediate);try{x.clearRect(0,0,c.width,c.height);x.drawImage(b,0,0);}finally{b.close();}continue;}
      let width=c.width,height=c.height;
      if(step.type==='crop'){if(step.x+step.width>width||step.y+step.height>height)throw Error('Crop extends outside the image.');width=step.width;height=step.height;}
-     if(step.type==='resize')[width,height]=fitSize(width,height,step.width,step.height);
+     if(step.type==='resize')[width,height]=step.stretch?[step.width,step.height]:fitSize(width,height,step.width,step.height);
      if(step.type==='rotate'&&step.degrees!==180)[width,height]=[height,width];
      const [next,n]=canvas(width,height);
      try{if(step.type==='crop')n.drawImage(c,step.x,step.y,width,height,0,0,width,height);
@@ -59,6 +63,6 @@ export async function processImage(file,w,{preview=false}={}){
    const dimensions=[c.width,c.height],blob=await encode(c,w.format,w.quality);
    let thumbnail=null;
    if(preview){const [small,ctx]=canvas(...fitSize(c.width,c.height,160,160));try{ctx.imageSmoothingQuality='high';ctx.drawImage(c,0,0,small.width,small.height);thumbnail=await encode(small,'image/png',100);}catch{/* Thumbnail is optional; keep the valid output. */}finally{release(small);}}
-   return {blob,original,dimensions,optimized,inputFormat:header.format,thumbnail};
+   return {blob,original,dimensions,optimized,inputFormat:header.format,thumbnail,before};
  }finally{bitmap?.close();if(c)release(c);}
 }

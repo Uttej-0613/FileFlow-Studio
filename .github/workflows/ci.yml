@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node: [20, 22, 24]
+        node: [22, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,7 +28,12 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r companion/requirements.txt -r tests/requirements.txt
-      - run: python -m playwright install --with-deps chromium
+      - run: python -m playwright install --with-deps chromium firefox
       - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr fonts-dejavu-core xvfb xauth
       - run: xvfb-run -a python -m unittest discover -s tests -p 'test_*.py'
+      - run: npm ci
+      - run: npm run build
       - run: python tests/browser_smoke.py
+      - run: python tests/advanced_browser.py
+      - run: python tests/browser_smoke.py --browser firefox
+      - run: python tests/advanced_browser.py --browser firefox

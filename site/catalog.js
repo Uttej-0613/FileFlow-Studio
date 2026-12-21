@@ -1,8 +1,8 @@
 export const tools = [
  ['compress-image','Images','Compress image','Reduce JPEG or WebP file size.','image'],
- ['resize-image','Images','Resize image','Fit images within a width and height.','image'],
+ ['resize-image','Images','Resize image','Resize to dimensions while optionally preserving aspect ratio.','image'],
  ['convert-image','Images','Convert image','Convert between PNG, JPEG and WebP.','image'],
- ['crop-image','Images','Crop image','Trim an image using pixel coordinates.','image'],
+ ['crop-image','Images','Crop image','Select a crop visually or enter pixel coordinates.','image'],
  ['rotate-image','Images','Rotate image','Rotate clockwise or flip an image.','image'],
  ['clean-image','Images','Remove image metadata','Re-encode images without original EXIF metadata.','image'],
  ['images-to-pdf','PDF','Images to PDF','Turn ordered images into one PDF document.','image'],
@@ -17,3 +17,38 @@ export const tools = [
  ['workflow','Automation','Image workflows','Combine multiple image operations and reuse the recipe.','image']
 ].map(([id,group,title,description,kind])=>({id,group,title,description,kind}));
 export const groups=['Images','PDF','Data','Text','Automation'];
+const more = [
+ ['merge-pdf','PDF','Merge PDF','Combine PDF documents in the selected order.','pdf'],
+ ['split-pdf','PDF','Split PDF','Split selected pages into individual PDF files.','pdf'],
+ ['compress-pdf','PDF','Compress PDF','Rebuild pages as compressed images; text and links are lost.','pdf'],
+ ['rotate-pdf','PDF','Rotate PDF','Rotate all or selected PDF pages.','pdf'],
+ ['reorder-pdf','PDF','Reorder PDF','Set a new order for all pages.','pdf'],
+ ['extract-pdf','PDF','Extract PDF pages','Keep selected pages in the specified order.','pdf'],
+ ['remove-pdf','PDF','Remove PDF pages','Delete selected pages from a copy.','pdf'],
+ ['pdf-text','PDF','Extract PDF text','Extract selectable text; scanned pages require OCR.','pdf'],
+ ['preview-pdf','PDF','Preview PDF','View individual pages without uploading the document.','pdf'],
+ ['xlsx-to-csv','Data','Excel to CSV','Export values from the first XLSX worksheet.','workbook'],
+ ['csv-to-xlsx','Data','CSV to Excel','Create an XLSX workbook from a CSV table.','advanced'],
+ ['json-to-xlsx','Data','JSON to Excel','Export flat JSON records to an XLSX workbook.','advanced'],
+ ['xlsx-to-json','Data','Excel to JSON','Convert first-sheet values into JSON records.','workbook'],
+ ['xml-to-json','Data','XML to JSON','Convert XML into a structured element tree.','advanced'],
+ ['json-to-xml','Data','JSON to XML','Serialize JSON values as a typed XML document.','advanced'],
+ ['filter-csv','Data','Filter CSV rows','Keep rows matching a value in a named column.','advanced'],
+ ['sort-csv','Data','Sort CSV','Sort records by a selected column.','advanced'],
+ ['remove-columns','Data','Remove CSV columns','Remove selected columns from a CSV table.','advanced'],
+ ['validate-csv','Data','Validate CSV','Check headers, column counts and duplicate rows.','advanced'],
+ ['detect-duplicates','Data','Detect duplicate rows','Identify duplicate rows without modifying the CSV.','advanced'],
+ ['json-tree','Data','JSON tree viewer','Explore JSON objects and arrays in a collapsible tree.','advanced'],
+ ['markdown','Text','Markdown editor','Write Markdown and preview safely rendered content.','advanced'],
+ ['diff-text','Text','Compare text','Compare two versions and highlight line changes.','advanced'],
+ ['replace-text','Text','Find and replace','Replace literal text in your document.','advanced'],
+ ['trim-spaces','Text','Remove extra spaces','Trim lines and collapse repeated horizontal spaces.','advanced'],
+ ['remove-blank','Text','Remove blank lines','Remove empty and whitespace-only lines.','advanced'],
+ ['text-to-pdf','Text','Text to PDF','Create a printable PDF from Latin-script text.','advanced'],
+ ['text-to-csv','Text','Text to CSV','Turn each line of text into a CSV record.','advanced'],
+ ['base64-encode','Text','Base64 encode','Encode UTF-8 text as Base64.','advanced'],
+ ['base64-decode','Text','Base64 decode','Decode Base64 into UTF-8 text.','advanced'],
+ ['url-encode','Text','URL encode','Percent-encode a URL component.','advanced'],
+ ['url-decode','Text','URL decode','Decode a percent-encoded URL component.','advanced']
+];
+tools.push(...more.map(([id,group,title,description,kind])=>({id,group,title,description,kind})));

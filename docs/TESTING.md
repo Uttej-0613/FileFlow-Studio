@@ -1,13 +1,34 @@
-# 1.0.0 source release — test evidence
+# FileFlow 1.1.0 release qualification
 
-Environment: Linux, Node 22.16.0, Python 3.13.5, pypdf 5.9.0, system Chromium, Playwright, Pillow, Tesseract and Xvfb. These tests were run on the source release, not a public deployment.
+Tests run against the application served over loopback HTTP, with real browser navigation, ES module loading, content security policy, browser workers, local storage, and download behavior.
+
+Environment: Linux, Node 24.24.0, Python 3.12.16, Playwright, Chromium 158, Firefox 153, pypdf, Pillow, openpyxl. Fixtures are synthetic; no personal files are used.
 
 | Suite | Result |
 |---|---|
-| Node tests (including real loopback HTTP static asset checks) | 35 passed |
-| Python PDF, OCR and desktop tests (Xvfb) | 14 passed |
-| Chromium DOM integration (injected HTML/CSS/JS) | 34 passed |
+| Node unit / integration and HTTP asset checks | 43 passed |
+| Chromium original browser regression | 34 passed |
+| Firefox original browser regression | 34 passed |
+| Chromium advanced browser suite | 43 passed |
+| Firefox advanced browser suite | 43 passed |
+| Python companion regression | 13 passed, 1 skipped (desktop display unavailable) |
+| npm production dependency audit | 0 known vulnerabilities reported at test time |
 
-All 16 web tool pages are exercised with sample input and actual output-byte validation. Regression checks include a generated 8256 × 5504 (45.4 MP) JPEG: PDF parsed by pypdf, resize and safe-canvas conversion decoded with Pillow, crop at original coordinates, opt-in partial PDF export, WebP input, and light/dark/system themes. Additional tests cover CSV/JSON expansion limits, HTTP asset bytes, method restrictions, PDF splitting and extraction of embedded text, actual Tesseract recognition, and the desktop merge button producing a readable PDF. The desktop tabs use the same tested companion functions. The user's original DSC_7097.JPG was not available.
+The browser suites exercise **all 48 tools**. PDF outputs are reopened with pypdf, workbooks with openpyxl, images with Pillow, ZIPs with Python zipfile, and text/JSON/CSV with independent assertions. The original suite covers a generated 8256 × 5504 JPEG (~45.4 MP), image-to-PDF, resize, conversion, crop, transparency, invalid files, partial PDF export, duplicate names, workflow import/export, theme persistence and mobile layout.
 
-The normal HTTP Chromium test was attempted and blocked by the environment (`ERR_BLOCKED_BY_ADMINISTRATOR`). The injected suite does not validate actual HTTP browser navigation, CSP, module loading, persistent theme across real page loads, service workers or OS download behavior. Static HTTP checks are separate. The CI workflow runs normal HTTP Chromium tests after publication. Hosted offline/update behavior, Windows and other browser compatibility, accessibility, resource-exhaustion and security review are still outstanding. The 1.0.0 number denotes the initial scoped source release, not certification of production readiness or exhaustive format coverage. The hosted site does not include PDF editing or OCR; the optional local companion does. No native installers or generative AI model are included.
+Advanced checks cover the 32 new tool pages, malformed PDF retry with retained successful results, DTD rejection, sanitized Markdown, saved workflows and step previews, aspect lock, visual crop, featured workflow, mismatched image MIME rejection, recent history, and 375/768/1440 px layouts. Offline PDF text and Excel export are checked after service-worker activation with the browser network disabled. Real browser requests are monitored to verify that processing generates no external HTTP requests or non-GET requests.
+
+Reproduce:
+
+```sh
+npm run check
+python -m pip install -r companion/requirements.txt -r tests/requirements.txt
+python -m playwright install chromium firefox
+python tests/browser_smoke.py
+python tests/advanced_browser.py
+python tests/browser_smoke.py --browser firefox
+python tests/advanced_browser.py --browser firefox
+python -m unittest discover -s tests -p 'test_*.py'
+```
+
+Not exhaustively verified: Safari/iOS, physical mobile hardware, screen readers, all malformed or encrypted document variants, very low-memory devices, and arbitrary PDF compression ratios. This is a scoped web release, not a formal security certification. See README for supported formats and known limitations.

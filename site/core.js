@@ -12,8 +12,9 @@ export function validateWorkflow(w){
   if(!Object.hasOwn(FORMATS,w.format))throw new Error('Unsupported output format.');
   const steps=w.steps.map(s=>{
     if(!s||typeof s!=='object')throw new Error('Invalid step.');
-    if(s.type==='resize')return {type:s.type,width:integer(s.width,1,6000,'Width'),height:integer(s.height,1,6000,'Height')};
+    if(s.type==='resize')return {type:s.type,width:integer(s.width,1,6000,'Width'),height:integer(s.height,1,6000,'Height'),...(s.stretch===true?{stretch:true}:{})};
     if(s.type==='crop')return {type:s.type,x:integer(s.x,0,24000,'Left'),y:integer(s.y,0,24000,'Top'),width:integer(s.width,1,24000,'Crop width'),height:integer(s.height,1,24000,'Crop height')};
+    if(s.type==='encode'&&Object.hasOwn(FORMATS,s.format))return {type:'encode',format:s.format,quality:integer(s.quality,1,100,'Quality')};
     if(s.type==='rotate'&&[90,180,270].includes(s.degrees))return {type:s.type,degrees:s.degrees};
     if(['grayscale','flipH','flipV'].includes(s.type))return {type:s.type};
     throw new Error('Unsupported or invalid step.');

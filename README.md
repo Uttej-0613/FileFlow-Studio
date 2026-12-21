@@ -1,35 +1,37 @@
 # FileFlow Studio
 
-**Everyday file tools, without uploads.** An independent, free, open-source, local-first workspace with a clean, separate page for each activity. No account, paid API, database, backend service or npm dependency is required for the web application.
+**All your file tools. One private workspace.** A free, open-source, browser-first file processing suite. All web processing runs on the device, with no account, API key, file-upload backend, database, or analytics.
 
-> Release: **1.0.0** — initial scoped source release; hosted and cross-browser verification remains pending. See [test evidence](docs/TESTING.md) and [limitations](#limitations).
+> Version **1.1.0** — 48 separate tools; see [test evidence](docs/TESTING.md) and [limitations](#privacy-and-limitations).
 
-## Start here
+**Live site:** https://fileflow-tools.onrender.com/
 
-Requires Node.js 20 or later. On Windows, use `npm.cmd` if PowerShell blocks npm scripts.
+## Run locally
+
+Requires Node.js 22.13+ (Node 24 recommended). Installation downloads the pinned open-source build dependencies; processing does not use the network.
 
 ```powershell
-npm.cmd test
+npm.cmd run check
 npm.cmd start
 ```
 
-Open <http://127.0.0.1:4174/>. Choose a tool, select files or paste text, run it, then download the output. Try sample inputs without using personal files. Use the Theme selector to choose Light, Dark or System; the preference is saved in local storage when available. The local server uses port 4174. Refresh after updating. Original files are never overwritten by the web application.
+Open http://127.0.0.1:4174/. Choose a tool, drop files or paste text, run it, and download the new file. Choose Light, Dark, or System from the header. On Windows the `npm.cmd` spelling avoids PowerShell script execution-policy issues.
 
-## Web tools
+## 48 web tools
 
-| Category | Separate tool pages |
+| Category | Tools |
 |---|---|
-| Images | Compress, resize, convert, crop, rotate/flip, remove original metadata |
-| PDF | Images to PDF (ordered A4 image pages, resolution presets, explicit partial export) |
-| Data | CSV to JSON, JSON to CSV, deduplicate CSV, clean CSV |
-| Text | JSON formatter, word counter, case conversion, extractive summary |
-| Automation | Ordered image steps, workflow JSON export/import, batch processing |
+| Images (6) | Compress, resize, convert, crop, rotate/flip, remove metadata |
+| PDF (10) | Images to PDF, merge, split, raster compression, rotate, reorder, extract pages, remove pages, extract text, preview |
+| Data (16) | CSV↔JSON, deduplicate, clean, XLSX↔CSV, JSON↔XLSX, XML↔JSON, filter rows, sort, remove columns, validation, duplicate detection, JSON tree |
+| Text (15) | JSON formatting, word count, case conversion, extractive summary, Markdown preview, diff, replace, remove extra spaces, remove blank lines, text→PDF, text→CSV, Base64 encode/decode, URL encode/decode |
+| Automation (1) | Image workflows, with ordered editable steps, format/quality, previews, export/import, named local recipes, and batch execution |
 
-PNG, JPEG and WebP are supported for raster processing. Image outputs can be downloaded individually or as a ZIP. Images to PDF automatically fits each image to 1600, 3000 or 4800 pixels on the longest side, without cropping. If any image fails, no PDF is generated unless the user explicitly opts into exporting only valid pages. Image workflows use the original version-1 JSON schema, extended with crop. No generative AI model is included; the extractive summary uses a deterministic word-frequency heuristic.
+PDF and workbook tools accept bounded queues and have per-file errors, retry, individual downloads, and multi-result ZIP. Image tools support aspect-ratio locking, visual crop (first image; keyboard-accessible coordinates), transparency in PNG/WebP, quality selection, before/after previews, and ZIP outputs. Image and PDF editing workloads run in dedicated workers in supported browsers. PDF.js also uses a worker for PDF rendering and text extraction.
 
 ## Optional local desktop companion: PDF editing and OCR
 
-These are local desktop and command-line features, not hosted web tools. They run on your machine, require Python 3.10+ and the free `pypdf` package. OCR also requires the free Tesseract executable and language data installed on PATH. No network is used during processing. Installation may require internet access.
+The companion is optional: use it for local image OCR and alternative PDF utilities. They run on your machine, require Python 3.10+ and the free `pypdf` package. OCR also requires the free Tesseract executable and language data installed on PATH. No network is used during processing. Installation may require internet access.
 
 ```powershell
 py -3.12 -m venv .venv
@@ -45,59 +47,44 @@ py -3.12 -m venv .venv
 
 The desktop companion has seven separate tabs: merge, extract/reorder, split, rotate, compress, PDF-to-text and image OCR. Tkinter is included in standard Windows Python; on Linux install the distribution’s Python Tk package if needed. The CLI also supports `split input.pdf -o pages.zip` and `extract-text input.pdf -o text.txt`. `select` supports extraction and reordering. PDF-to-text extracts embedded text only; it does not OCR scanned PDFs. `compress` compresses page content streams, not embedded images, and may not reduce file size. The companion rejects encrypted PDFs and refuses to overwrite an existing file. Use a separate output filename. Complex PDF forms, annotations, signatures, accessibility tags and bookmarks may not survive page copying; verify results before relying on them. Treat untrusted files with care and keep local dependencies updated.
 
-## Free deployment
+## Deployment
 
-1. Create a **public** GitHub repository named `FileFlow-Studio` and push the source to `main`.
-2. In repository Settings → Pages, select **GitHub Actions** as the source.
-3. Wait for the **Tests** workflow to pass. Then manually run **Deploy static site** from the Actions tab. It runs unit checks and publishes `site/`.
-4. Open the URL displayed in the deployment result. The expected project URL for the original maintainer is `https://uttej-0613.github.io/FileFlow-Studio/` (not verified live).
-
-GitHub Pages and public-repository Actions are subject to GitHub's usage limits and terms. No paid service is required by this design. This project is independent of other projects with similar names; no affiliation is claimed. The browser uses its own memory and CPU. A PWA manifest and service worker are provided for hosted offline caching (disabled on localhost for development); actual offline and installation behavior must be validated in target browsers. The local Node server is an offline fallback.
+The existing Render static service builds `main` with `npm run check` and publishes `site/`. No new hosted resources are needed. Generated library assets are assembled at build time (not committed); all browser dependencies are served from the same origin. GitHub Pages deployment via Actions is also supported under a repository subpath.
 
 ## Architecture
 
-```
-site/             Generated separate HTML pages, CSS and ES modules
-  tools/          One HTML page per activity
-  catalog.js      Tool registry
-  core.js         Workflow schema, names, limits, ZIP writer
-  image.js        Browser canvas transformations
-  pdf.js          Image-only PDF writer
-  data.js         CSV, JSON and text functions
-  tool.js         Tool-specific controls and local processing
-  theme.js        Shared light/dark/system theme
-  sw.js           Static asset cache (never caches selected files)
-scripts/build.mjs Generates the HTML pages and service worker
-companion/        Optional Python PDF/OCR desktop app and CLI
-tests/            Node unit tests, Python companion tests, Chromium smoke tests
-.github/workflows CI and Pages deployment
-```
+- `site/catalog.js` — tool registry and navigation.
+- `site/core.js`, `data.js`, `advanced-data.js` — bounded pure transforms, workflow schema, safe names, ZIP, CSV and text utilities.
+- `site/image.js`, `image-worker.js`, `processing.js` — canvas transforms and isolated processing.
+- `site/pdf.js`, `pdf-tools.js`, `pdf-client.js`, `pdf-edit-worker.js` — image PDF writer, PDF editing/rendering, extraction.
+- `site/workbook.js` — bounded values-only OOXML conversion, no formula evaluation.
+- `site/tool.js`, `advanced.js` — tool workspaces, queues and previews.
+- `scripts/build.mjs` — separate HTML, dependency bundling, versioned offline cache; `site/vendor` generated.
+- `companion/` — optional Python CLI and desktop app.
+- `tests/` — Node regression and real browser integration suites.
 
-The application uses only relative URLs, so it works under a GitHub Pages project subpath. Generated pages are checked into source control. Run `npm run build` after changing the catalog or templates.
-
-## Tests
+## Test
 
 ```sh
 npm run check
 python -m pip install -r companion/requirements.txt -r tests/requirements.txt
 python -m playwright install chromium
-python -m unittest discover -s tests -p 'test_*.py'
-# On Linux with Xvfb, exercise the desktop GUI too:
-xvfb-run -a python -m unittest discover -s tests -p 'test_*.py'
 python tests/browser_smoke.py
+python tests/advanced_browser.py
+python -m unittest discover -s tests -p 'test_*.py'
 ```
 
-The browser suite checks sample inputs, actual encoded output bytes, malformed input, ZIP collisions, workflow import/export and mobile layout. See [test evidence](docs/TESTING.md) for the precise test environment and unverified cases. The optional `--injected` mode is useful in restricted browser environments but does not validate real navigation, CSP, or service workers.
+See [docs/TESTING.md](docs/TESTING.md). Generated pages are version-controlled; rebuild after changing templates. Tests use synthetic input and independently parse generated outputs.
 
 ## Privacy and limitations
 
-- No analytics, file upload endpoint, external scripts or account. Static hosting still receives normal page requests.
-- Images: 64 MiB each, 50 files, 200 MiB total input/output. Input headers are checked before decoding (100 MP, 32,768 px maximum side); output canvases fit within 36 MP and 8192 px maximum side. Large images are decoded one at a time, then resized as needed. Extremely large or malformed images can still exhaust browser resources. Animated PNG and WebP are rejected. JPEG, PNG and WebP only; RAW, HEIC and TIFF are not supported.
-- Compression is best-effort, not a guaranteed target file size. PNG output is lossless. JPEG flattens transparency to white. Re-encoding does not guarantee anonymity.
-- CSV: UTF-8, comma-delimited, unique headers, 2 MB input, 50,000 rows, 1,000 columns. JSON-to-CSV accepts flat scalar records. Spreadsheet formula protection is enabled by default and can alter cell text; review before opening in a spreadsheet.
-- Images-to-PDF is image-only, not searchable OCR. Full browser PDF editing, local browser OCR, generative AI, Excel editing, native desktop installers and plugin SDK are not implemented.
-- Offline service worker, real hosted navigation, cross-browser compatibility, screen-reader testing and security review remain outstanding verification tasks. No claim of exhaustive file-format or input coverage.
+- No upload endpoint, tracking, accounts or external scripts. Ordinary static asset requests reach the host. Local storage holds theme, recently used tool IDs, and explicitly saved recipes only; no selected files. Static service worker caches only app assets. Browser cache can be evicted.
+- Static JPEG, PNG, WebP: 64 MiB per file, 100 MP input, 36 MP output canvas, 50 files / 200 MiB per batch. Large or malformed documents can still exhaust device memory. JPEG flattens alpha to white; re-encoding strips original EXIF but does not anonymize visual content.
+- PDF: 32 MiB per file, 100 pages per input, up to 20 files / 100 MiB input batch. Editing may not preserve forms, annotations, outlines, signatures or document-wide metadata. Compression rasterizes pages (destroys searchable text, hyperlinks, forms and signatures) and may increase size. Scanned PDF text extraction requires OCR separately. Encrypted PDF unsupported.
+- Text: UTF-8, 2 MiB input; output bounded to 16 MiB. CSV uses comma-delimited unique headers. CSV formula protection is on by default. Text-to-PDF supports Latin-script characters in the standard font.
+- XLSX: first worksheet, stored or cached values only, up to 16 MiB compressed / 100,000 cells. Exports use string cells to preserve values without formula execution. Excel date serials, styling, formulas, charts and other sheets are not preserved. JSON to spreadsheet expects flat objects. XML representation is structural, not a lossless arbitrary XML round-trip. Markdown previews exclude remote images, links and active HTML.
+- Offline requires a successful initial cache installation in a supported browser. Compatibility is bounded by browser/device memory, canvas support, and PDF/font support. No guarantee of universal document or browser compatibility.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). Contributions should preserve the local-first design and include tests for valid and invalid input. Apache-2.0 license; see [LICENSE](LICENSE).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). Apache-2.0; see [LICENSE](LICENSE). Bundled dependencies include their license notices.

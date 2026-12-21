@@ -5,22 +5,23 @@ same HTML/CSS/JS with set_content, without HTTP, CSP or service-worker coverage.
 import argparse, base64, io, json, re, subprocess, tempfile, time, zipfile
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright,expect
 from pypdf import PdfReader
 ROOT=Path(__file__).resolve().parents[1]; SITE=ROOT/'site'
 IMAGE_IDS=['compress-image','resize-image','convert-image','crop-image','rotate-image','clean-image','images-to-pdf','workflow']
 TEXT_IDS=['csv-to-json','json-to-csv','deduplicate-csv','clean-csv','format-json','count-words','change-case','extract-summary']
 
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--injected',action='store_true');ap.add_argument('--chromium');ap.add_argument('--preview-dir',type=Path);args=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--injected',action='store_true');ap.add_argument('--chromium');ap.add_argument('--browser',choices=['chromium','firefox','webkit'],default='chromium');ap.add_argument('--preview-dir',type=Path);args=ap.parse_args()
+    if args.injected:ap.error('Injected mode cannot validate the worker-based application; use the HTTP test mode.')
     server=None; passed=0; errors=[]
     if not args.injected:
         server=subprocess.Popen(['node','serve.mjs'],cwd=ROOT);time.sleep(1)
     try:
         with sync_playwright() as p:
-            launch={'args':['--no-sandbox','--disable-dev-shm-usage']};
+            launch={'args':['--no-sandbox','--disable-dev-shm-usage']} if args.browser=='chromium' else {};
             if args.chromium:launch['executable_path']=args.chromium
-            browser=p.chromium.launch(**launch);ctx=browser.new_context(viewport={'width':1440,'height':900},accept_downloads=True,service_workers='block');page=ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
+            browser=getattr(p,args.browser).launch(**launch);ctx=browser.new_context(viewport={'width':1440,'height':900},accept_downloads=True,service_workers='block');page=ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
             def load(path):
                 if args.injected:
                     # Isolate each page in a new JS realm, avoiding globals from the previous tool.
@@ -36,10 +37,10 @@ def main():
             def download_bytes(button):
                 button.click();page.wait_for_timeout(100);s=page.evaluate("async()=>{const b=window.__downloads.at(-1);const a=new Uint8Array(await b.arrayBuffer());let s='';for(let i=0;i<a.length;i+=8192)s+=String.fromCharCode(...a.slice(i,i+8192));return btoa(s)}");return base64.b64decode(s)
             def home():
-                load('index.html');assert page.locator('.tile').count()==16;page.locator('#search').fill('compress');assert page.locator('.tile:visible').count()==1;page.locator('#search').fill('not-a-tool');assert page.locator('#no-results').is_visible();page.locator('#search').fill('');assert page.locator('.tile:visible').count()==16
+                load('index.html');assert page.locator('.tile').count()==48;page.locator('#search').fill('compress');assert page.locator('.tile:visible').count()>=1;page.locator('#search').fill('not-a-tool');assert page.locator('#no-results').is_visible();page.locator('#search').fill('');assert page.locator('.tile:visible').count()==48
                 if args.preview_dir:page.screenshot(path=str(args.preview_dir/'fileflow-home-preview.png'),full_page=True)
                 if not args.injected:page.locator('.tile').first.click();assert page.locator('h1').inner_text()=='Compress image'
-            check('directory search and 16 tool links',home)
+            check('directory search and 48 tool links',home)
             for id in IMAGE_IDS:
                 def image_case(id=id):
                     load('tools/'+id+'.html');page.locator('#sample').click();page.locator('#run:enabled').wait_for();
@@ -95,12 +96,12 @@ def main():
             check('CSV column mismatch rejected',bad_csv)
 
             def theme():
-                load('index.html');page.locator('#theme').select_option('dark');assert page.locator('html').get_attribute('data-theme')=='dark';assert page.locator('html').evaluate("e=>getComputedStyle(e).backgroundColor")=='rgb(25, 27, 25)'
+                load('index.html');page.locator('#theme').select_option('dark');expect(page.locator('html')).to_have_attribute('data-theme','dark');expect(page.locator('html')).to_have_css('background-color','rgb(25, 27, 25)')
                 if args.preview_dir:page.screenshot(path=str(args.preview_dir/'fileflow-rc2-dark.png'),full_page=True)
                 if not args.injected:
                     page.locator('.tile').first.click();assert page.locator('html').get_attribute('data-theme')=='dark'
-                page.locator('#theme').select_option('light');assert page.locator('html').get_attribute('data-theme')=='light';assert page.locator('html').evaluate("e=>getComputedStyle(e).backgroundColor")=='rgb(249, 249, 247)'
-                page.emulate_media(color_scheme='dark');page.locator('#theme').select_option('system');assert page.locator('html').get_attribute('data-theme')=='dark';page.emulate_media(color_scheme='light');page.locator('html[data-theme="light"]').wait_for()
+                page.locator('#theme').select_option('light');expect(page.locator('html')).to_have_attribute('data-theme','light');expect(page.locator('html')).to_have_css('background-color','rgb(249, 249, 247)')
+                page.emulate_media(color_scheme='dark');page.locator('#theme').select_option('system');expect(page.locator('html')).to_have_attribute('data-theme','dark');page.emulate_media(color_scheme='light');page.locator('html[data-theme="light"]').wait_for()
             check('light, dark and system themes',theme)
             def large_fixture():
                 buf=io.BytesIO();im=Image.new('RGB',(8256,5504),(80,120,160));im.save(buf,format='JPEG',quality=90);return {'name':'DSC_fixture.JPG','mimeType':'image/jpeg','buffer':buf.getvalue()}
