@@ -32,7 +32,10 @@ try:
             page.goto(base+'/tools/'+id+'.html')
             page.locator('#run').wait_for()
         def download(btn):
-            with page.expect_download() as d:btn.click()
+            # Wait for the actual file transfer instead of Playwright's inferred
+            # navigation. Firefox can report a pending blob navigation after
+            # a successful download click, even though no page change occurs.
+            with page.expect_download() as d:btn.click(no_wait_after=True)
             return Path(d.value.path()).read_bytes()
         def completed():
             expect(page.locator('#status')).to_contain_text('Complete.',timeout=20000)
