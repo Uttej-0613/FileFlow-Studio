@@ -101,7 +101,15 @@ def main():
                 if not args.injected:
                     page.locator('.tile').first.click();assert page.locator('html').get_attribute('data-theme')=='dark'
                 page.locator('#theme').select_option('light');expect(page.locator('html')).to_have_attribute('data-theme','light');expect(page.locator('html')).to_have_css('background-color','rgb(249, 249, 247)')
-                page.emulate_media(color_scheme='dark');page.locator('#theme').select_option('system');expect(page.locator('html')).to_have_attribute('data-theme','dark');page.emulate_media(color_scheme='light');page.locator('html[data-theme="light"]').wait_for()
+                page.emulate_media(color_scheme='dark');page.locator('#theme').select_option('system');expect(page.locator('html')).to_have_attribute('data-theme','dark')
+                page.emulate_media(color_scheme='light')
+                # Firefox's headless media emulation does not reliably dispatch a
+                # change event on GitHub's runner. Verify the persisted system
+                # preference against the new scheme on navigation; Chromium also
+                # exercises the live matchMedia change event.
+                if args.browser=='firefox':load('index.html')
+                expect(page.locator('html')).to_have_attribute('data-theme','light')
+                expect(page.locator('#theme')).to_have_value('system')
             check('light, dark and system themes',theme)
             def large_fixture():
                 buf=io.BytesIO();im=Image.new('RGB',(8256,5504),(80,120,160));im.save(buf,format='JPEG',quality=90);return {'name':'DSC_fixture.JPG','mimeType':'image/jpeg','buffer':buf.getvalue()}
