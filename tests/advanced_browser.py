@@ -132,6 +132,16 @@ try:
         open_tool('markdown');page.locator('#input').fill('**Safe** <img src="https://invalid.example/x" onerror="alert(1)"> <script>alert(1)</script>');page.locator('#run').click();completed();assert page.locator('#preview img,#preview script').count()==0;pass_('unsafe Markdown stripped')
         open_tool('workflow');page.locator('#sample').click();page.locator('#stepType').select_option('encode');page.locator('#addStep').click();page.locator('#saveLocal').click();expect(page.locator('#status')).to_contain_text('saved');page.reload();page.locator('#loadLocal').click();expect(page.locator('#status')).to_contain_text('loaded');assert page.locator('.flow-step').count()==2
         page.locator('#sample').click();page.locator('#previewFlow').click();expect(page.locator('#status')).to_contain_text('Step previews ready',timeout=20000);assert page.locator('#workflowPreview figure').count()==3;page.locator('#run').click();expect(page.locator('#status')).to_contain_text('0 failed');pass_('local workflow persistence and intermediate previews')
+        # Isolate image download coverage from the many preceding downloads.
+        # Preserve saved preferences/recipes; use a fresh browser context so
+        # desktop download prompts or browser download throttles cannot carry
+        # over from a long sequence of unrelated conversions.
+        saved_state=ctx.storage_state();ctx.close()
+        ctx=browser.new_context(accept_downloads=True,viewport={'width':1440,'height':900},service_workers='block',storage_state=saved_state)
+        page=ctx.new_page()
+        page.on('pageerror',lambda e:errors.append(str(e)))
+        page.on('console',lambda m:errors.append(m.text) if m.type=='error' else None)
+        page.on('request',lambda r:external.append((r.method,r.url)) if not r.url.startswith((base+'/','blob:'+base+'/','data:')) or r.method!='GET' else None)
         open_tool('resize-image');page.locator('#sample').click();page.locator('#width').fill('100');page.locator('#height').fill('100');page.locator('#lockRatio').uncheck();page.locator('#run').click();expect(page.locator('#status')).to_contain_text('0 failed');assert Image.open(io.BytesIO(download(page.locator('#results button').first))).size==(100,100);assert page.locator('#results img').count()==2;pass_('unlocked image resize and before/after')
         open_tool('crop-image');page.locator('#sample').click();img=page.locator('#cropVisual img');img.wait_for();expect(img).to_be_visible();img.scroll_into_view_if_needed();page.wait_for_timeout(150);box=img.bounding_box();page.mouse.move(box['x']+box['width']*.1,box['y']+box['height']*.1);page.mouse.down();page.mouse.move(box['x']+box['width']*.6,box['y']+box['height']*.6);page.mouse.up();page.wait_for_timeout(150);page.locator('#run').scroll_into_view_if_needed();page.locator('#run').click();expect(page.locator('#status')).to_contain_text('0 failed',timeout=20000);size=Image.open(io.BytesIO(download(page.locator('#results button').first))).size;assert abs(size[0]-320)<=3 and abs(size[1]-200)<=3,size;pass_('visual crop maps to original pixels')
         page.goto(base+'/tools/workflow.html?preset=gray');page.locator('#run').wait_for();assert page.locator('.flow-step').count()==2;assert page.locator('#format').input_value()=='image/png';pass_('featured workflow preset')
