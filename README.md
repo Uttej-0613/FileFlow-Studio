@@ -47,9 +47,13 @@ py -3.12 -m venv .venv
 
 The desktop companion has seven separate tabs: merge, extract/reorder, split, rotate, compress, PDF-to-text and image OCR. Tkinter is included in standard Windows Python; on Linux install the distribution’s Python Tk package if needed. The CLI also supports `split input.pdf -o pages.zip` and `extract-text input.pdf -o text.txt`. `select` supports extraction and reordering. PDF-to-text extracts embedded text only; it does not OCR scanned PDFs. `compress` compresses page content streams, not embedded images, and may not reduce file size. The companion rejects encrypted PDFs and refuses to overwrite an existing file. Use a separate output filename. Complex PDF forms, annotations, signatures, accessibility tags and bookmarks may not survive page copying; verify results before relying on them. Treat untrusted files with care and keep local dependencies updated.
 
+## Optional self-hosted server API (development branch)
+
+The `upgrade/v2-foundation` branch includes an optional Node HTTP API served by `npm start`. It currently supports streamed PDF rotation and single-page extraction, asynchronous job status, owner-checked downloads and cancellation. Files are written only to isolated ephemeral job directories and removed after successful download, failure or expiry. Sessions and queue state exist only in process memory. A restart interrupts jobs; clients must re-upload. The full browser tool catalogue is not yet exposed through this API.
+
 ## Deployment
 
-The existing Render static service builds `main` with `npm run check` and publishes `site/`. No new hosted resources are needed. Generated library assets are assembled at build time (not committed); all browser dependencies are served from the same origin. GitHub Pages deployment via Actions is also supported under a repository subpath.
+The existing Render production resource is a static site and remains browser-only; it does not run this API. A separate Render Web Service would be required to host the development-branch API. No service has been provisioned and no deployment has been performed. Generated library assets are assembled at build time (not committed); browser dependencies are served from the same origin. GitHub Pages deployment via Actions is also supported under a repository subpath.
 
 ## Architecture
 
