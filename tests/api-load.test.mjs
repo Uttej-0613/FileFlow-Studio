@@ -51,6 +51,10 @@ const u=await client(app.url),tooBig=await fetch(app.url+"/api/jobs/pdf-rotate",
 assert.equal(tooBig.status,413);
 const health=await fetch(app.url+"/api/health");assert.equal(health.status,200);
 const dirs=await import("node:fs/promises").then(m=>m.readdir(join(root,"server-tmp")));assert.equal(dirs.length,0);
+const interrupted=join(root,"interrupted.pdf");await writeFile(interrupted,await fixture(2,8*1024*1024));
+const controller=new AbortController();const interruptedRequest=fetch(app.url+"/api/jobs/pdf-rotate",{method:"POST",headers:{...u.headers,"content-type":"application/pdf"},body:createReadStream(interrupted),duplex:"half",signal:controller.signal});
+setTimeout(()=>controller.abort(),5);await assert.rejects(interruptedRequest);await new Promise(resolve=>setTimeout(resolve,50));
+const afterAbort=await import("node:fs/promises").then(m=>m.readdir(join(root,"server-tmp")));assert.equal(afterAbort.length,0);
 });
 
 test("API applies real queue backpressure while conversions execute in workers",async t=>{

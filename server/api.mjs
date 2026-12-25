@@ -67,6 +67,8 @@ if(Number(req.headers["content-length"])>limits.maxUploadBytes){json(res,413,{er
 const userUploads=uploadCounts.get(owner)||0;
 if(uploadsActive>=limits.maxConcurrentUploads||userUploads+manager.pendingFor(owner)>=limits.perUserConcurrentJobs){json(res,429,{error:"UPLOAD_CAPACITY_FULL",message:"FileFlow is handling other uploads. Please retry in a few seconds.",retryAfterSeconds:5},{"Retry-After":"5"});return true;}
 uploadsActive++;uploadCounts.set(owner,userUploads+1);
+let uploadReservationReleased=false;
+const releaseUploadReservation=()=>{if(uploadReservationReleased)return;uploadReservationReleased=true;uploadsActive=Math.max(0,uploadsActive-1);const remaining=(uploadCounts.get(owner)||1)-1;if(remaining)uploadCounts.set(owner,remaining);else uploadCounts.delete(owner);};
 const id=createOpaqueId();let temp;
 try{
 await mkdir(tempRoot,{recursive:true,mode:0o700});
@@ -80,6 +82,7 @@ if(received<8)throw Object.assign(new Error("The uploaded PDF is empty or incomp
 const signature=await headerBytes(inputPath);if(signature.subarray(0,5).toString("ascii")!=="%PDF-")throw Object.assign(new Error("The uploaded file is not a valid PDF."),{code:"INVALID_FILE"});
 const size=(await stat(inputPath)).size;
 const options=operation==="pdf-rotate"?{angle:Number(url.searchParams.get("angle")||90)}:{page:Number(url.searchParams.get("page")||1)};
+releaseUploadReservation();
 const job={id,owner,temp,status:"queued",createdAt:Date.now(),expiresAt:Date.now()+60*60*1000,outputPath,outputName:operation==="pdf-rotate"?"rotated.pdf":"page.pdf",error:null};
 const admitted=manager.submit({sessionId:owner,bytes:size,cpuIntensive:true,run:async({signal})=>{job.status="processing";const result=await workerRunner({inputPath,outputPath,operation,options,maxInputBytes:limits.maxUploadBytes,maxOutputBytes:limits.maxBatchBytes,signal});job.status="completed";job.result=result;job.expiresAt=Date.now()+limits.resultTtlSeconds*1000;return result;}});
 if(!admitted.accepted){await temp.cleanup();json(res,admitted.code==="SESSION_LIMIT"?429:503,{error:admitted.code,message:admitted.message,retryAfterSeconds:admitted.retryAfterSeconds},{"Retry-After":String(admitted.retryAfterSeconds||5)});return true;}
@@ -92,9 +95,7 @@ return true;
 if(temp)await temp.cleanup();
 const code=error.code||"UPLOAD_FAILED",status=code==="FILE_SIZE_LIMIT"?413:code==="INVALID_FILE"?415:400;
 if(!res.destroyed)json(res,status,{error:code,message:error.message||"Upload failed. Please retry."});
-}finally{
-uploadsActive=Math.max(0,uploadsActive-1);const remaining=(uploadCounts.get(owner)||1)-1;if(remaining)uploadCounts.set(owner,remaining);else uploadCounts.delete(owner);
-}
+}finally{releaseUploadReservation();}
 return true;
 }
 if(req.method==="DELETE"){
