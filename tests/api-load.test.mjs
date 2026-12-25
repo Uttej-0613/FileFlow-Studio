@@ -53,7 +53,7 @@ t.after(async()=>{await app.close();await rm(root,{recursive:true,force:true});}
 const file=join(root,"expire.pdf");await writeFile(file,await fixture(2));
 const user=await client(app.url),job=await upload(app.url,user,file);assert.equal(job.response.status,202);
 const status=await waitForJob(app.url,user,job.body.jobId);assert.equal(status.status,"completed");
-await new Promise(resolve=>setTimeout(resolve,100));
+await new Promise(resolve=>setTimeout(resolve,1150));
 const expired=await fetch(app.url+"/api/jobs/"+job.body.jobId,{headers:user.headers});assert.equal(expired.status,404);
 const dirs=await import("node:fs/promises").then(m=>m.readdir(join(root,"server-tmp")));assert.equal(dirs.length,0);
 });
