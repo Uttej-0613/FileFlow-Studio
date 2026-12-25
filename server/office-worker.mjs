@@ -5,12 +5,13 @@ import {once} from "node:events";
 
 export async function runOfficeConversion({inputPath,outputPath,operation,signal,maxOutputBytes}) {
   const python=process.env.PYTHON||"python3";
-  const child=spawn(python,["companion/office_convert.py",operation,inputPath,outputPath],{stdio:["ignore","pipe","pipe"],shell:false,env:{...process.env,HOME:process.env.HOME||"/tmp"}});
+  const child=spawn(python,["companion/office_convert.py",operation,inputPath,outputPath],{stdio:["ignore","pipe","pipe"],shell:false,detached:process.platform!=="win32",env:{...process.env,HOME:process.env.HOME||"/tmp"}});
   let stdout="",stderr="";
   child.stdout.setEncoding("utf8");child.stderr.setEncoding("utf8");
   child.stdout.on("data",x=>{stdout=(stdout+x).slice(-8192);});
   child.stderr.on("data",x=>{stderr=(stderr+x).slice(-8192);});
-  const abort=()=>{child.kill("SIGKILL");};
+  const killTree=()=>{try{if(process.platform!=="win32"&&child.pid)process.kill(-child.pid,"SIGKILL");else child.kill("SIGKILL");}catch{}};
+  const abort=()=>{killTree();};
   signal?.addEventListener("abort",abort,{once:true});
   try {
     const [code]=await once(child,"close");
@@ -22,5 +23,5 @@ export async function runOfficeConversion({inputPath,outputPath,operation,signal
     const expectsPdf=operation.endsWith("-to-pdf");
     if(expectsPdf?header.subarray(0,5).toString("ascii")!=="%PDF-":header.subarray(0,2).toString("ascii")!=="PK")throw Object.assign(new Error("The conversion engine produced an invalid output file."),{code:"INVALID_OUTPUT"});
     return {ok:true,outputBytes:info.size,detail:stdout.trim().slice(-500)};
-  } finally {signal?.removeEventListener("abort",abort);if(child.exitCode===null)child.kill("SIGKILL");}
+  } finally {signal?.removeEventListener("abort",abort);if(child.exitCode===null)killTree();}
 }
