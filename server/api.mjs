@@ -19,7 +19,7 @@ const sameOwner=(a,b)=>{if(!a||!b)return false;const x=Buffer.from(a),y=Buffer.f
 function requestIsSameOrigin(req){const origin=req.headers.origin;if(!origin)return false;try{return new URL(origin).host===req.headers.host&&req.headers["x-fileflow-request"]==="1";}catch{return false;}}
 function contentDisposition(name){return "attachment; filename=\""+safeFilename(name).replace(/["\\]/g,"_")+"\"";}
 async function headerBytes(path){const handle=await open(path,"r");try{const b=Buffer.alloc(16);const {bytesRead}=await handle.read(b,0,b.length,0);return b.subarray(0,bytesRead);}finally{await handle.close();}}
-function runWorker({inputPath,outputPath,operation,options,maxInputBytes,maxOutputBytes,signal}){
+export function runConversionWorker({inputPath,outputPath,operation,options,maxInputBytes,maxOutputBytes,signal}){
 return new Promise((resolve,reject)=>{
 const worker=new Worker(new URL("./conversion-worker.mjs",import.meta.url),{workerData:{inputPath,outputPath,operation,options,maxInputBytes,maxOutputBytes}});
 let settled=false;const finish=(error,value)=>{if(settled)return;settled=true;signal.removeEventListener("abort",abort);error?reject(error):resolve(value);};
@@ -31,7 +31,7 @@ worker.once("exit",code=>{if(!settled&&code!==0)finish(Object.assign(new Error("
 if(signal.aborted)abort();
 });
 }
-export function createFileFlowApi({limits:overrides={},snapshot,pollIntervalMs=250}={}){
+export function createFileFlowApi({limits:overrides={},snapshot,pollIntervalMs=250,workerRunner=runConversionWorker}={}){
 const limits={...defaultLimits,...overrides};
 const tempRoot=resolve(limits.tempRoot||join(os.tmpdir(),"fileflow-studio-v2"));
 void cleanupStaleTempDirectories(tempRoot,{olderThanMs:0}).catch(()=>{});
@@ -79,7 +79,7 @@ const signature=await headerBytes(inputPath);if(signature.subarray(0,5).toString
 const size=(await stat(inputPath)).size;
 const options=operation==="pdf-rotate"?{angle:Number(url.searchParams.get("angle")||90)}:{page:Number(url.searchParams.get("page")||1)};
 const job={id,owner,temp,status:"queued",createdAt:Date.now(),expiresAt:Date.now()+60*60*1000,outputPath,outputName:operation==="pdf-rotate"?"rotated.pdf":"page.pdf",error:null};
-const admitted=manager.submit({sessionId:owner,bytes:size,cpuIntensive:true,run:async({signal})=>{job.status="processing";const result=await runWorker({inputPath,outputPath,operation,options,maxInputBytes:limits.maxUploadBytes,maxOutputBytes:limits.maxBatchBytes,signal});job.status="completed";job.result=result;job.expiresAt=Date.now()+limits.resultTtlSeconds*1000;return result;}});
+const admitted=manager.submit({sessionId:owner,bytes:size,cpuIntensive:true,run:async({signal})=>{job.status="processing";const result=await workerRunner({inputPath,outputPath,operation,options,maxInputBytes:limits.maxUploadBytes,maxOutputBytes:limits.maxBatchBytes,signal});job.status="completed";job.result=result;job.expiresAt=Date.now()+limits.resultTtlSeconds*1000;return result;}});
 if(!admitted.accepted){await temp.cleanup();json(res,admitted.code==="SESSION_LIMIT"?429:503,{error:admitted.code,message:admitted.message,retryAfterSeconds:admitted.retryAfterSeconds},{"Retry-After":String(admitted.retryAfterSeconds||5)});return true;}
 job.schedulerId=admitted.jobId;jobs.set(id,job);
 res.once("close",()=>{if(!res.writableEnded){manager.cancel(admitted.jobId,owner);void cleanup(job);}});
