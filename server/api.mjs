@@ -63,7 +63,7 @@ if(!["pdf-rotate","pdf-extract-page"].includes(operation)){json(res,404,{error:"
 if(req.headers["content-type"]?.split(";")[0].trim()!=="application/pdf"){json(res,415,{error:"UNSUPPORTED_MEDIA_TYPE",message:"Upload one PDF using application/pdf."});return true;}
 if(Number(req.headers["content-length"])>limits.maxUploadBytes){json(res,413,{error:"FILE_SIZE_LIMIT",message:"This PDF exceeds the per-file upload limit."});return true;}
 const userUploads=uploadCounts.get(owner)||0;
-if(uploadsActive>=limits.globalConcurrentJobs||userUploads+manager.pendingFor(owner)>=limits.perUserConcurrentJobs){json(res,429,{error:"UPLOAD_CAPACITY_FULL",message:"FileFlow is handling other uploads. Please retry in a few seconds.",retryAfterSeconds:5},{"Retry-After":"5"});return true;}
+if(uploadsActive>=limits.maxConcurrentUploads||userUploads+manager.pendingFor(owner)>=limits.perUserConcurrentJobs){json(res,429,{error:"UPLOAD_CAPACITY_FULL",message:"FileFlow is handling other uploads. Please retry in a few seconds.",retryAfterSeconds:5},{"Retry-After":"5"});return true;}
 uploadsActive++;uploadCounts.set(owner,userUploads+1);
 const id=createOpaqueId();let temp;
 try{

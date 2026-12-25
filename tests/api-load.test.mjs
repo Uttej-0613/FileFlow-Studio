@@ -25,7 +25,7 @@ for(const r of results){assert.equal(r.response.status,201,JSON.stringify(r.body
 const ids=results.map(r=>r.body.jobId);assert.equal(new Set(ids).size,4);
 const denied=await fetch(app.url+results[1].body.downloadUrl,{headers:users[0].headers});assert.equal(denied.status,404);
 const downloads=await Promise.all(results.map((r,i)=>fetch(app.url+r.body.downloadUrl,{headers:users[i].headers})));
-for(const d of downloads){assert.equal(d.status,200);const bytes=Buffer.from(await d.arrayBuffer());assert.equal(bytes.subarray(0,5).toString()," %PDF".trimStart());assert.ok(bytes.length>100);}
+for(const d of downloads){assert.equal(d.status,200);const bytes=Buffer.from(await d.arrayBuffer());assert.equal(bytes.subarray(0,5).toString(),"%PDF-");assert.ok(bytes.length>100);}
 await new Promise(resolve=>setTimeout(resolve,50));
 const metrics=app.api.stats();assert.equal(metrics.completed,4);assert.equal(metrics.failed,0);assert.ok(metrics.peakRssBytes>0);assert.ok(metrics.durationP50Ms>0);assert.ok(metrics.cpuPercentP50>=0);assert.ok(metrics.queueWaitP95Ms>=0);assert.equal(metrics.activeJobs,0);
 for(const r of results){const status=await fetch(app.url+"/api/jobs/"+r.body.jobId,{headers:users[results.indexOf(r)].headers});assert.equal(status.status,404);}
@@ -43,6 +43,7 @@ const own=await fetch(app.url+goodResult.body.downloadUrl,{headers:b.headers});a
 });
 test("oversized and interrupted uploads are rejected and temporary data is removed",async t=>{
 const root=await mkdtemp(join(tmpdir(),"fileflow-api-abort-"));const app=await start({limits:{maxUploadBytes:1024,tempRoot:join(root,"server-tmp")}});t.after(async()=>{await app.close();await rm(root,{recursive:true,force:true});});
+await import("node:fs/promises").then(m=>m.mkdir(join(root,"server-tmp"),{recursive:true}));
 const u=await client(app.url),tooBig=await fetch(app.url+"/api/jobs/pdf-rotate",{method:"POST",headers:{...u.headers,"content-type":"application/pdf"},body:Buffer.concat([Buffer.from("%PDF-1.7"),Buffer.alloc(2048)])});
 assert.equal(tooBig.status,413);
 const health=await fetch(app.url+"/api/health");assert.equal(health.status,200);
