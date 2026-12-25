@@ -19,12 +19,13 @@ const root=await mkdtemp(join(tmpdir(),"fileflow-api-load-"));const app=await st
 const inputs=[await fixture(2),await fixture(3,2*1024*1024),await fixture(1),await fixture(4,6*1024*1024)];
 const paths=[];for(let i=0;i<inputs.length;i++){const p=join(root,"client-"+i+".pdf");await writeFile(p,inputs[i]);paths.push(p);}
 const users=await Promise.all(Array.from({length:4},()=>client(app.url)));
-const start=process.hrtime.bigint();
+const startedAt=process.hrtime.bigint();
 const pending=users.map((u,i)=>upload(app.url,u,paths[i],i%2?"pdf-extract-page":"pdf-rotate"));
 const health=await fetch(app.url+"/api/health");assert.equal(health.status,200);
 const results=await Promise.all(pending);
-const elapsedMs=Number(process.hrtime.bigint()-start)/1e6;
-for(const r of results){assert.equal(r.response.status,202,JSON.stringify(r.body));}\nconst statuses=await Promise.all(results.map((r,i)=>waitForJob(app.url,users[i],r.body.jobId)));assert.ok(statuses.every(s=>s.status==="completed"));
+const elapsedMs=Number(process.hrtime.bigint()-startedAt)/1e6;
+for(const r of results){assert.equal(r.response.status,202,JSON.stringify(r.body));}
+const statuses=await Promise.all(results.map((r,i)=>waitForJob(app.url,users[i],r.body.jobId)));assert.ok(statuses.every(s=>s.status==="completed"));
 const ids=results.map(r=>r.body.jobId);assert.equal(new Set(ids).size,4);
 const denied=await fetch(app.url+results[1].body.downloadUrl,{headers:users[0].headers});assert.equal(denied.status,404);
 const downloads=await Promise.all(results.map((r,i)=>fetch(app.url+r.body.downloadUrl,{headers:users[i].headers})));
@@ -45,7 +46,7 @@ const [badStatus,goodStatus]=await Promise.all([waitForJob(app.url,a,badResult.b
 assert.equal(badStatus.status,"failed");assert.equal(goodStatus.status,"completed");
 const cross=await fetch(app.url+goodResult.body.downloadUrl,{headers:a.headers});assert.equal(cross.status,404);
 const own=await fetch(app.url+goodResult.body.downloadUrl,{headers:b.headers});assert.equal(own.status,200);await own.arrayBuffer();
-
+});
 test("completed results expire automatically without leaving temporary files",async t=>{
 const root=await mkdtemp(join(tmpdir(),"fileflow-api-expiry-"));
 const app=await start({limits:{tempRoot:join(root,"server-tmp"),resultTtlSeconds:1},sweepIntervalMs:20});

@@ -78,7 +78,7 @@ try{
 await mkdir(tempRoot,{recursive:true,mode:0o700});
 temp=await createJobTempDirectory(id,{root:tempRoot});
 const inputExt=isPdfInput?"pdf":({"docx-to-pdf":"docx","pptx-to-pdf":"pptx","xlsx-to-pdf":"xlsx","odt-to-pdf":"odt"}[operation]);
-const outputExt=operation.endsWith("-to-pdf")||operation.startsWith("pdf-")?"pdf":operation.slice("pdf-to-".length);
+const outputExt=operation.endsWith("-to-pdf")||(operation.startsWith("pdf-")&&!operation.startsWith("pdf-to-"))?"pdf":operation.slice("pdf-to-".length);
 const inputPath=join(temp.path,"input."+inputExt),outputPath=join(temp.path,"result."+outputExt);
 let received=0;
 const sink=createWriteStream(inputPath,{flags:"wx",mode:0o600});const sinkDone=finished(sink);sink.on("error",()=>{});let oversized=false;
