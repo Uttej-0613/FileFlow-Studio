@@ -1,11 +1,30 @@
 #!/usr/bin/env python3
 """Isolated FileFlow Office/PDF conversion worker. Files are job-scoped and never persisted."""
-import os, sys, subprocess, tempfile, shutil
+import os, sys, subprocess, tempfile, shutil, zipfile
 from pathlib import Path
 
 OP, SOURCE, DEST = sys.argv[1:4]
 src, dst = Path(SOURCE), Path(DEST)
 MAX_PAGES = 100
+
+def validate_office_package():
+    required = {
+        "docx-to-pdf": "[Content_Types].xml",
+        "pptx-to-pdf": "[Content_Types].xml",
+        "xlsx-to-pdf": "[Content_Types].xml",
+        "odt-to-pdf": "content.xml",
+    }[OP]
+    with zipfile.ZipFile(src) as archive:
+        infos = archive.infolist()
+        if len(infos) > 5000 or sum(x.file_size for x in infos) > 256 * 1024 * 1024:
+            raise ValueError("Office package expands beyond the safe processing limit.")
+        if any(x.file_size > 0 and x.file_size / max(1, x.compress_size) > 100 for x in infos):
+            raise ValueError("Office package compression ratio exceeds the safety limit.")
+        names = {x.filename for x in infos}
+        if required not in names:
+            raise ValueError("The uploaded file is not a valid supported Office document.")
+        if any(name.lower().endswith("vbaproject.bin") for name in names):
+            raise ValueError("Macro-enabled Office files are not supported.")
 
 def office_to_pdf():
     if shutil.which("libreoffice") is None:
@@ -76,6 +95,7 @@ def pdf_to_office():
 
 try:
     if OP in {"docx-to-pdf", "pptx-to-pdf", "xlsx-to-pdf", "odt-to-pdf"}:
+        validate_office_package()
         office_to_pdf()
     elif OP in {"pdf-to-docx", "pdf-to-xlsx", "pdf-to-pptx"}:
         pdf_to_office()
