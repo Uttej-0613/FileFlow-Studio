@@ -24,10 +24,6 @@ let timer;const task=Promise.resolve().then(()=>job.run({signal:controller.signa
 timer=setTimeout(()=>{controller.abort(new Error("Processing timed out"));this.#metrics.timedOut++;job.reject(Object.assign(new Error("Processing timed out. Retry with a smaller file."),{code:"PROCESSING_TIMEOUT"}));},this.#limits.processingTimeoutMs);timer.unref?.();
 task.then(value=>{clearTimeout(timer);job.resolve(value);this.#release(job,started,cpuBefore,null);},error=>{clearTimeout(timer);job.reject(error);this.#release(job,started,cpuBefore,error);});
 }
-#release(job,started,cpuBefore,null),e=>this.#release(job,started,cpuBefore,e));
-const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort(new Error("Processing timed out"));this.#metrics.timedOut++;reject(Object.assign(new Error("Processing timed out. Retry with a smaller file."),{code:"PROCESSING_TIMEOUT"}));},this.#limits.processingTimeoutMs);timer.unref?.();});
-job.completion=Promise.race([task,timeout]).finally(()=>clearTimeout(timer));
-}
 #release(job,started,cpuBefore,error){const duration=clock()-started,cpu=process.cpuUsage(cpuBefore),micros=Math.max(1,duration*1000);this.#metrics.cpuSamples.push(((cpu.user+cpu.system)/micros/Math.max(1,os.cpus().length))*100);this.#metrics.totalDurationMs+=duration;if(error)this.#metrics.failed++;else this.#metrics.completed++;this.#active.delete(job.id);if(job.cpuIntensive)this.#cpu--;const n=(this.#pending.get(job.sessionId)||1)-1;if(n)this.#pending.set(job.sessionId,n);else this.#pending.delete(job.sessionId);this.#pump();}
 notifyResourcesChanged(){this.#pump();}
 stats(){const s=[...this.#metrics.cpuSamples].sort((a,b)=>a-b),p=q=>s.length?s[Math.min(s.length-1,Math.ceil(s.length*q)-1)]:0,done=this.#metrics.completed+this.#metrics.failed;return {...this.#metrics,cpuSamples:undefined,activeJobs:this.#active.size,queuedJobs:this.#queue.length,cpuActiveJobs:this.#cpu,averageQueueWaitMs:done?this.#metrics.totalQueueWaitMs/done:0,averageDurationMs:done?this.#metrics.totalDurationMs/done:0,cpuPercentP50:p(.5),cpuPercentP95:p(.95),resources:this.#snapshot()};}
