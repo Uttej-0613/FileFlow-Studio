@@ -1,4 +1,6 @@
 import {bytesLabel} from './core.js';
+const API_BASE='https://fileflow-office-staging.onrender.com';
+const apiPath=path=>API_BASE+path;
 const $=id=>document.getElementById(id);
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
 function download(blob,name){const u=URL.createObjectURL(blob),a=el('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),30000);}
@@ -20,26 +22,26 @@ export function officeTool(tool,root){
  $('choose').onclick=()=>$('file').click();$('file').onchange=()=>{add($('file').files);$('file').value='';};$('clear').onclick=()=>{if(busy)return;files=[];render();$('results').replaceChildren();$('empty').hidden=false;};
  for(const ev of ['dragover','dragenter','dragleave','drop'])$('drop').addEventListener(ev,e=>{e.preventDefault();$('drop').classList.toggle('drag',ev==='dragover'||ev==='dragenter');if(ev==='drop')add(e.dataTransfer.files);});
  async function convert(file){
-   const session=await fetch('/api/session',{credentials:'same-origin'});if(!session.ok)throw Error('Could not create a temporary conversion session.');
-   const response=await fetch('/api/jobs/'+tool.id,{method:'POST',credentials:'same-origin',headers:{'Content-Type':spec.mime,'X-FileFlow-Request':'1'},body:file});
+   const session=await fetch(apiPath('/api/session'),{credentials:'include'});if(!session.ok)throw Error('Could not create a temporary conversion session.');
+   const response=await fetch(apiPath('/api/jobs/'+tool.id),{method:'POST',credentials:'include',headers:{'Content-Type':spec.mime,'X-FileFlow-Request':'1'},body:file});
    const body=await response.json().catch(()=>({}));if(!response.ok)throw Error(body.message||'Upload failed ('+response.status+').');
    const job=body.jobId;if(!job)throw Error('The server did not return a conversion job.');
    const started=Date.now();let state;
    while(Date.now()-started<125000){
      await new Promise(r=>setTimeout(r,800));
-     const poll=await fetch('/api/jobs/'+job,{credentials:'same-origin'});const data=await poll.json().catch(()=>({}));
+     const poll=await fetch(apiPath('/api/jobs/'+job),{credentials:'include'});const data=await poll.json().catch(()=>({}));
      if(!poll.ok)throw Error(data.message||'Could not read conversion status.');
      state=data.status;
      if(state==='failed'||state==='cancelled')throw Error(data.errorMessage||data.error||'Conversion failed.');
      if(state==='completed'){
-       const dl=await fetch('/api/jobs/'+job+'/download',{credentials:'same-origin'});
+       const dl=await fetch(apiPath('/api/jobs/'+job+'/download'),{credentials:'include'});
        if(!dl.ok){const d=await dl.json().catch(()=>({}));throw Error(d.message||'Download failed.');}
        const blob=await dl.blob();const ext=tool.id.endsWith('to-pdf')?'.pdf':tool.id.endsWith('docx')?'.docx':tool.id.endsWith('xlsx')?'.xlsx':'.pptx';
        return {blob,name:file.name.replace(/\.[^.]+$/,'')+ext};
      }
      status(state==='queued'?'Waiting for an available conversion slot…':'Converting '+file.name+'…');
    }
-   await fetch('/api/jobs/'+job,{method:'DELETE',credentials:'same-origin',headers:{'X-FileFlow-Request':'1'}});
+   await fetch(apiPath('/api/jobs/'+job),{method:'DELETE',credentials:'include',headers:{'X-FileFlow-Request':'1'}});
    throw Error('Conversion timed out while waiting for the result. Try a smaller file.');
  }
  $('run').onclick=async()=>{if(busy||!files.length)return;busy=true;render();$('results').replaceChildren();$('empty').hidden=true;$('progress').max=files.length;$('progress').value=0;let done=0,failed=0;
