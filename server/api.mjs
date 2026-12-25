@@ -22,7 +22,7 @@ async function headerBytes(path){const handle=await open(path,"r");try{const b=B
 export function runConversionWorker({inputPath,outputPath,operation,options,maxInputBytes,maxOutputBytes,signal}){
 return new Promise((resolve,reject)=>{
 const worker=new Worker(new URL("./conversion-worker.mjs",import.meta.url),{workerData:{inputPath,outputPath,operation,options,maxInputBytes,maxOutputBytes}});
-let settled=false;const finish=(error,value)=>{if(settled)return;settled=true;signal.removeEventListener("abort",abort);error?reject(error):resolve(value);};
+let settled=false;const finish=(error,value)=>{if(settled)return;settled=true;signal.removeEventListener("abort",abort);void worker.terminate().catch(()=>{});error?reject(error):resolve(value);};
 const abort=()=>{worker.terminate().finally(()=>finish(Object.assign(new Error("Conversion cancelled."),{code:"JOB_CANCELLED"})));};
 signal.addEventListener("abort",abort,{once:true});
 worker.once("message",message=>{if(message.ok)finish(null,message);else finish(Object.assign(new Error(message.message),{code:message.code}));});
