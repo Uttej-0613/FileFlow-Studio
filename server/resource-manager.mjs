@@ -19,7 +19,10 @@ return {accepted:true,jobId:job.id,status:this.#active.has(job.id)?"processing":
 #pump(){let r;try{r=this.#snapshot();}catch{return;}this.#metrics.peakRssBytes=Math.max(this.#metrics.peakRssBytes,r.rssBytes||0);while(this.#queue.length){const i=this.#queue.findIndex(j=>this.#canStart(j,r));if(i<0)break;this.#start(this.#queue.splice(i,1)[0]);}}
 #start(job){const started=clock(),wait=Math.max(0,started-job.enqueuedAt),cpuBefore=process.cpuUsage(),controller=new AbortController();this.#active.set(job.id,{sessionId:job.sessionId,started});if(job.cpuIntensive)this.#cpu++;this.#metrics.totalQueueWaitMs+=wait;
 let timer;const task=Promise.resolve().then(()=>job.run({signal:controller.signal,jobId:job.id}));
-task.then(()=>this.#release(job,started,cpuBefore,null),e=>this.#release(job,started,cpuBefore,e));
+timer=setTimeout(()=>{controller.abort(new Error("Processing timed out"));this.#metrics.timedOut++;job.reject(Object.assign(new Error("Processing timed out. Retry with a smaller file."),{code:"PROCESSING_TIMEOUT"}));},this.#limits.processingTimeoutMs);timer.unref?.();
+task.then(value=>{clearTimeout(timer);job.resolve(value);this.#release(job,started,cpuBefore,null);},error=>{clearTimeout(timer);job.reject(error);this.#release(job,started,cpuBefore,error);});
+}
+#release(job,started,cpuBefore,null),e=>this.#release(job,started,cpuBefore,e));
 const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort(new Error("Processing timed out"));this.#metrics.timedOut++;reject(Object.assign(new Error("Processing timed out. Retry with a smaller file."),{code:"PROCESSING_TIMEOUT"}));},this.#limits.processingTimeoutMs);timer.unref?.();});
 job.completion=Promise.race([task,timeout]).finally(()=>clearTimeout(timer));
 }
