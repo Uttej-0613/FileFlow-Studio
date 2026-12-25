@@ -34,7 +34,7 @@ if(signal.aborted)abort();
 export function createFileFlowApi({limits:overrides={},snapshot,pollIntervalMs=250,workerRunner=runConversionWorker}={}){
 const limits={...defaultLimits,...overrides};
 const tempRoot=resolve(limits.tempRoot||join(os.tmpdir(),"fileflow-studio-v2"));
-void cleanupStaleTempDirectories(tempRoot,{olderThanMs:0}).catch(()=>{});
+const startupCleanup=cleanupStaleTempDirectories(tempRoot,{olderThanMs:0});
 const sessions=new Map(),jobs=new Map(),uploadCounts=new Map();
 let uploadsActive=0;
 const manager=new ResourceManager(limits,{...(snapshot?{snapshot}:{}),pollIntervalMs});
@@ -46,6 +46,7 @@ const sweeper=setInterval(()=>{void sweep();},30_000);sweeper.unref?.();
 async function handle(req,res){
 const url=new URL(req.url,"http://fileflow.local");
 if(!url.pathname.startsWith("/api/"))return false;
+await startupCleanup;
 if(closing){json(res,503,{error:"SERVICE_SHUTTING_DOWN",message:"FileFlow is restarting. Please retry shortly."});return true;}
 if(req.method==="GET"&&url.pathname==="/api/health"){json(res,200,{status:"ok"});return true;}
 if(req.method==="GET"&&url.pathname==="/api/session"){
@@ -83,7 +84,7 @@ const admitted=manager.submit({sessionId:owner,bytes:size,cpuIntensive:true,run:
 if(!admitted.accepted){await temp.cleanup();json(res,admitted.code==="SESSION_LIMIT"?429:503,{error:admitted.code,message:admitted.message,retryAfterSeconds:admitted.retryAfterSeconds},{"Retry-After":String(admitted.retryAfterSeconds||5)});return true;}
 job.schedulerId=admitted.jobId;jobs.set(id,job);
 res.once("close",()=>{if(!res.writableEnded){manager.cancel(admitted.jobId,owner);void cleanup(job);}});
-try{await admitted.completion;}catch(error){job.status="failed";job.error=error.code||"CONVERSION_FAILED";await cleanup(job);if(!res.destroyed)json(res,error.code==="INVALID_OPTION"?400:error.code==="INVALID_DOCUMENT"||error.code==="FILE_SIZE_LIMIT"?422:500,{error:job.error,message:error.message||"The conversion failed. Your original file was not retained."});return true;}
+try{await admitted.completion;}catch(error){job.status="failed";job.error=error.code||"CONVERSION_FAILED";await cleanup(job);if(!res.destroyed)json(res,error.code==="INVALID_OPTION"?400:error.code==="INVALID_DOCUMENT"||error.code==="FILE_SIZE_LIMIT"?422:error.code==="RESOURCE_PRESSURE"?503:500,{error:job.error,message:error.message||"The conversion failed. Your original file was not retained."});return true;}
 if(!res.destroyed)json(res,201,{jobId:id,status:"completed",downloadUrl:"/api/jobs/"+id+"/download",expiresAt:new Date(job.expiresAt).toISOString(),outputBytes:job.result.outputBytes});
 }catch(error){
 if(temp)await temp.cleanup();

@@ -14,7 +14,7 @@ async function start(options={}){const {server,api}=createFileFlowServer(options
 async function client(url){const r=await fetch(url+"/api/session");assert.equal(r.status,200);const cookie=r.headers.get("set-cookie").split(";")[0];return {cookie,headers:{cookie,origin:url,"x-fileflow-request":"1"}};}
 async function upload(url,user,file,operation="pdf-rotate"){const r=await fetch(url+"/api/jobs/"+operation,{method:"POST",headers:{...user.headers,"content-type":"application/pdf"},body:createReadStream(file),duplex:"half"});return {response:r,body:await r.json()};}
 test("four independent clients stream mixed real PDF files, convert, isolate and download",async t=>{
-const root=await mkdtemp(join(tmpdir(),"fileflow-api-load-"));const app=await start({limits:{tempRoot:join(root,"server-tmp")}});t.after(async()=>{await app.close();await rm(root,{recursive:true,force:true});});
+const root=await mkdtemp(join(tmpdir(),"fileflow-api-load-"));const app=await start({limits:{tempRoot:join(root,"server-tmp"),maxRssBytes:1024*1024*1024}});t.after(async()=>{await app.close();await rm(root,{recursive:true,force:true});});
 const inputs=[await fixture(2),await fixture(3,2*1024*1024),await fixture(1),await fixture(4,6*1024*1024)];
 const paths=[];for(let i=0;i<inputs.length;i++){const p=join(root,"client-"+i+".pdf");await writeFile(p,inputs[i]);paths.push(p);}
 const users=await Promise.all(Array.from({length:4},()=>client(app.url)));
@@ -35,7 +35,7 @@ const tempEntries=await import("node:fs/promises").then(m=>m.readdir(join(root,"
 t.diagnostic("FILEFLOW_REAL_FILE_FOUR_CLIENT_REPORT "+JSON.stringify({clients:4,inputBytes:inputs.map(x=>x.length),uploadAndConversionWallMs:elapsedMs,metrics}));
 });
 test("a malformed PDF fails independently and cannot expose another user's result",async t=>{
-const root=await mkdtemp(join(tmpdir(),"fileflow-api-isolation-"));const app=await start({limits:{tempRoot:join(root,"server-tmp")}});t.after(async()=>{await app.close();await rm(root,{recursive:true,force:true});});
+const root=await mkdtemp(join(tmpdir(),"fileflow-api-isolation-"));const app=await start({limits:{tempRoot:join(root,"server-tmp"),maxRssBytes:1024*1024*1024}});t.after(async()=>{await app.close();await rm(root,{recursive:true,force:true});});
 const good=join(root,"good.pdf"),bad=join(root,"bad.pdf");await writeFile(good,await fixture(2));await writeFile(bad,Buffer.from("%PDF-1.7\nnot a real PDF"));
 const [a,b]=await Promise.all([client(app.url),client(app.url)]);
 const [badResult,goodResult]=await Promise.all([upload(app.url,a,bad),upload(app.url,b,good)]);
