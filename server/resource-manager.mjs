@@ -1,4 +1,5 @@
-import os from "node:os";\nimport {readFileSync} from "node:fs";
+import os from "node:os";
+import {readFileSync} from "node:fs";
 import {createOpaqueId} from "./security.mjs";
 const clock=()=>performance.now();
 function readLimit(path){try{const value=readFileSync(path,"utf8").trim();if(value==="max")return null;const parsed=Number(value);return Number.isSafeInteger(parsed)&&parsed>0?parsed:null;}catch{return null;}}
