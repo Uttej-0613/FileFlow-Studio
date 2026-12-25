@@ -1,0 +1,23 @@
+import {spawn} from "node:child_process";
+import {stat} from "node:fs/promises";
+import {join} from "node:path";
+import {once} from "node:events";
+
+export async function runOfficeConversion({inputPath,outputPath,operation,signal,maxOutputBytes}) {
+  const python=process.env.PYTHON||"python3";
+  const child=spawn(python,["companion/office_convert.py",operation,inputPath,outputPath],{stdio:["ignore","pipe","pipe"],shell:false,env:{...process.env,HOME:process.env.HOME||"/tmp"}});
+  let stdout="",stderr="";
+  child.stdout.setEncoding("utf8");child.stderr.setEncoding("utf8");
+  child.stdout.on("data",x=>{stdout=(stdout+x).slice(-8192);});
+  child.stderr.on("data",x=>{stderr=(stderr+x).slice(-8192);});
+  const abort=()=>{child.kill("SIGKILL");};
+  signal?.addEventListener("abort",abort,{once:true});
+  try {
+    const [code]=await once(child,"close");
+    if(signal?.aborted)throw Object.assign(new Error("Conversion cancelled or timed out."),{code:"JOB_CANCELLED"});
+    if(code!==0)throw Object.assign(new Error(stderr.trim().slice(-1200)||"The Office conversion engine failed."),{code:"CONVERSION_FAILED"});
+    const info=await stat(outputPath);
+    if(!info.size||info.size>maxOutputBytes)throw Object.assign(new Error("Converted output exceeds the output size limit."),{code:"OUTPUT_SIZE_LIMIT"});
+    return {ok:true,outputBytes:info.size,detail:stdout.trim().slice(-500)};
+  } finally {signal?.removeEventListener("abort",abort);if(child.exitCode===null)child.kill("SIGKILL");}
+}
