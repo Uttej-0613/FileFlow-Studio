@@ -1,23 +1,22 @@
 # Multi-user processing implementation checkpoint
 
-The first code foundation is committed in `server/` and covered by `tests/concurrency-foundation.test.mjs`.
+Branch: upgrade/v2-foundation
 
-Implemented and unit-tested in this checkpoint:
-- cryptographically random 256-bit session tokens and job identifiers;
-- one-way session-token hashing;
-- safe display filename normalization and server-generated private object-key construction;
-- initial configurable upload, batch, queue, per-session concurrency, global concurrency, timeout, and retention limits;
-- upload signature/extension matching for the initially accepted PDF, PNG, JPEG, WebP, and DOCX families;
-- batch size and capacity policy decisions;
-- explicit job-state transition validation.
+## Implemented
+- Environment-validated per-file/batch limits, per-session pending jobs, global active jobs, CPU concurrency, bounded queue, memory reserve/RSS ceiling, timeout and retention target.
+- Cryptographically random session/job tokens, SHA-256 token hashing, safe filenames and opaque temp-directory names. Persistent object-storage key helper removed.
+- Signature/extension checks, batch validation and job-state transition validation.
+- In-process scheduler with per-session/global/CPU limits, queue backpressure, retry guidance, memory-aware dispatch, abort-on-timeout and metrics.
+- Isolated ephemeral per-job directory helper with cleanup in finally.
+- Automated scheduler simulations for four independent sessions with small/large size profiles, queue/session limits, memory pressure, timeout and temp isolation.
 
-Not implemented yet:
-- HTTP API and anonymous-session cookie lifecycle;
-- persistent Postgres job/session tables and durable pg-boss queue;
-- private object-storage integration and lifecycle cleanup;
-- worker conversion handlers and retry/restart reconciliation;
-- frontend upload consent/status/download flow;
-- four-session integration and load tests;
-- Render service provisioning and deployment.
+## Not implemented or verified
+- Streaming HTTP multipart upload/download and byte-count enforcement.
+- Anonymous session cookie/capability lifecycle and ownership-protected status/download endpoints.
+- Real conversion handlers, parser/output limits, CPU/RAM profiling and cancellation integration.
+- TTL/startup temp cleanup and download-triggered cleanup.
+- Browser UI capacity/interruption states.
+- Real four-client uploads and conversions; deployment-level load test; host CPU/RAM and latency p50/p95.
+- Render API provisioning/deployment.
 
-Do not describe this checkpoint as a functioning multi-user backend. The acceptance requirement remains open until all listed components and end-to-end tests pass.
+Production is still a static site; no production deployment changed. Four-user capacity is NOT verified.
