@@ -101,7 +101,7 @@ return true;
 if(req.method==="DELETE"){
 if(!requestIsSameOrigin(req)){json(res,403,{error:"ORIGIN_REJECTED",message:"This request could not be verified."});return true;}
 const owner=sessionFor(req);if(!owner){json(res,401,{error:"SESSION_REQUIRED",message:"Your temporary session expired."});return true;}
-const cancelMatch=url.pathname.match(/^\\/api\\/jobs\\/([A-Za-z0-9_-]{40,64})$/);
+const cancelMatch=url.pathname.match(/^\/api\/jobs\/([A-Za-z0-9_-]{40,64})$/);
 if(!cancelMatch){json(res,404,{error:"NOT_FOUND"});return true;}
 const job=jobs.get(cancelMatch[1]);if(!job||!sameOwner(job.owner,owner)){json(res,404,{error:"JOB_NOT_FOUND",message:"This job is unavailable or has expired."});return true;}
 if(job.status==="completed"||job.status==="failed"||job.status==="cancelled"){if(job.status==="completed")job.status="expired";await cleanup(job);json(res,200,{jobId:job.id,status:job.status});return true;}
