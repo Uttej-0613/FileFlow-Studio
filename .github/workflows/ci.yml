@@ -7,6 +7,7 @@ permissions:
 jobs:
   unit:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     strategy:
       matrix:
         node: [22, 24]
@@ -19,6 +20,7 @@ jobs:
       - run: git diff --exit-code -- site
   browser-and-companion:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
