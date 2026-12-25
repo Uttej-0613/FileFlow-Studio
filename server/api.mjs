@@ -58,12 +58,12 @@ const value=COOKIE+"="+token+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400
 json(res,200,{ok:true},{ "Set-Cookie":value });return true;
 }
 if(req.method==="POST"&&url.pathname.startsWith("/api/jobs/")){
-if(!requestIsSameOrigin(req)){json(res,403,{error:"ORIGIN_REJECTED",message:"This request could not be verified. Refresh FileFlow and try again."});return true;}
-const owner=sessionFor(req);if(!owner){json(res,401,{error:"SESSION_REQUIRED",message:"Your temporary session expired. Refresh and upload again."});return true;}
+if(!requestIsSameOrigin(req)){req.resume();json(res,403,{error:"ORIGIN_REJECTED",message:"This request could not be verified. Refresh FileFlow and try again."},{"Connection":"close"});return true;}
+const owner=sessionFor(req);if(!owner){req.resume();json(res,401,{error:"SESSION_REQUIRED",message:"Your temporary session expired. Refresh and upload again."},{"Connection":"close"});return true;}
 const operation=url.pathname.slice("/api/jobs/".length);
-if(!["pdf-rotate","pdf-extract-page"].includes(operation)){json(res,404,{error:"UNSUPPORTED_OPERATION",message:"This conversion is not available through the server API."});return true;}
-if(req.headers["content-type"]?.split(";")[0].trim()!=="application/pdf"){json(res,415,{error:"UNSUPPORTED_MEDIA_TYPE",message:"Upload one PDF using application/pdf."});return true;}
-if(Number(req.headers["content-length"])>limits.maxUploadBytes){json(res,413,{error:"FILE_SIZE_LIMIT",message:"This PDF exceeds the per-file upload limit."});return true;}
+if(!["pdf-rotate","pdf-extract-page"].includes(operation)){req.resume();json(res,404,{error:"UNSUPPORTED_OPERATION",message:"This conversion is not available through the server API."},{"Connection":"close"});return true;}
+if(req.headers["content-type"]?.split(";")[0].trim()!=="application/pdf"){req.resume();json(res,415,{error:"UNSUPPORTED_MEDIA_TYPE",message:"Upload one PDF using application/pdf."},{"Connection":"close"});return true;}
+if(Number(req.headers["content-length"])>limits.maxUploadBytes){req.resume();json(res,413,{error:"FILE_SIZE_LIMIT",message:"This PDF exceeds the per-file upload limit."},{"Connection":"close"});return true;}
 const userUploads=uploadCounts.get(owner)||0;
 if(uploadsActive>=limits.maxConcurrentUploads||userUploads+manager.pendingFor(owner)>=limits.perUserConcurrentJobs){json(res,429,{error:"UPLOAD_CAPACITY_FULL",message:"FileFlow is handling other uploads. Please retry in a few seconds.",retryAfterSeconds:5},{"Retry-After":"5"});return true;}
 uploadsActive++;uploadCounts.set(owner,userUploads+1);
