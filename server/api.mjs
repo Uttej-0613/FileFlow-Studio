@@ -1,0 +1,111 @@
+import http from "node:http";
+import os from "node:os";
+import {Worker} from "node:worker_threads";
+import {createReadStream,createWriteStream} from "node:fs";
+import {mkdir,open,stat,readdir,rm} from "node:fs/promises";
+import {join,resolve,basename} from "node:path";
+import {Transform} from "node:stream";
+import {pipeline} from "node:stream/promises";
+import {limits as defaultLimits} from "./config.mjs";
+import {ResourceManager} from "./resource-manager.mjs";
+import {createOpaqueId,createOpaqueToken,hashToken,safeFilename} from "./security.mjs";
+import {createJobTempDirectory} from "./temp-files.mjs";
+
+const COOKIE="ff_session";
+const json=(res,status,data,extra={})=>{if(res.headersSent)return;res.writeHead(status,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff",...extra});res.end(JSON.stringify(data));};
+const cookieValue=req=>{const item=(req.headers.cookie||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(COOKIE+"="));return item?item.slice(COOKIE.length+1):"";};
+const sameOwner=(a,b)=>{if(!a||!b)return false;const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&x.length>0&&x.equals(y);};
+function requestIsSameOrigin(req){const origin=req.headers.origin;if(!origin)return false;try{return new URL(origin).host===req.headers.host&&req.headers["x-fileflow-request"]==="1";}catch{return false;}}
+function contentDisposition(name){return "attachment; filename=\""+safeFilename(name).replace(/["\\]/g,"_")+"\"";}
+async function headerBytes(path){const handle=await open(path,"r");try{const b=Buffer.alloc(16);const {bytesRead}=await handle.read(b,0,b.length,0);return b.subarray(0,bytesRead);}finally{await handle.close();}}
+function runWorker({inputPath,outputPath,operation,options,maxInputBytes,maxOutputBytes,signal}){
+return new Promise((resolve,reject)=>{
+const worker=new Worker(new URL("./conversion-worker.mjs",import.meta.url),{workerData:{inputPath,outputPath,operation,options,maxInputBytes,maxOutputBytes}});
+let settled=false;const finish=(error,value)=>{if(settled)return;settled=true;signal.removeEventListener("abort",abort);error?reject(error):resolve(value);};
+const abort=()=>{worker.terminate().finally(()=>finish(Object.assign(new Error("Conversion cancelled."),{code:"JOB_CANCELLED"})));};
+signal.addEventListener("abort",abort,{once:true});
+worker.once("message",message=>{if(message.ok)finish(null,message);else finish(Object.assign(new Error(message.message),{code:message.code}));});
+worker.once("error",error=>finish(error));
+worker.once("exit",code=>{if(!settled&&code!==0)finish(Object.assign(new Error("Conversion worker exited unexpectedly."),{code:"WORKER_FAILED"}));});
+if(signal.aborted)abort();
+});
+}
+export function createFileFlowApi({limits:overrides={},snapshot,pollIntervalMs=250}={}){
+const limits={...defaultLimits,...overrides};
+const tempRoot=resolve(limits.tempRoot||join(os.tmpdir(),"fileflow-studio-v2"));
+const sessions=new Map(),jobs=new Map(),uploadCounts=new Map();
+let uploadsActive=0;
+const manager=new ResourceManager(limits,{...(snapshot?{snapshot}:{}),pollIntervalMs});
+let closing=false;
+const sessionFor=req=>{const token=cookieValue(req);if(!token)return null;let id;try{id=hashToken(token);}catch{return null;}const record=sessions.get(id);if(!record||record.expiresAt<Date.now()){sessions.delete(id);return null;}record.expiresAt=Date.now()+24*60*60*1000;return id;};
+const cleanup=async job=>{if(job.cleaned)return;job.cleaned=true;try{await job.temp.cleanup();}catch{}jobs.delete(job.id);};
+const sweep=async()=>{const now=Date.now();for(const [id,s] of sessions)if(s.expiresAt<now)sessions.delete(id);for(const job of jobs.values())if(job.expiresAt<now){if(job.status==="queued"||job.status==="processing")manager.cancel(id,job.owner);await cleanup(job);}};
+const sweeper=setInterval(()=>{void sweep();},30_000);sweeper.unref?.();
+async function handle(req,res){
+const url=new URL(req.url,"http://fileflow.local");
+if(!url.pathname.startsWith("/api/"))return false;
+if(closing){json(res,503,{error:"SERVICE_SHUTTING_DOWN",message:"FileFlow is restarting. Please retry shortly."});return true;}
+if(req.method==="GET"&&url.pathname==="/api/health"){json(res,200,{status:"ok"});return true;}
+if(req.method==="GET"&&url.pathname==="/api/session"){
+let id=sessionFor(req),token=cookieValue(req);
+if(!id){token=createOpaqueToken();id=hashToken(token);sessions.set(id,{expiresAt:Date.now()+24*60*60*1000});}
+const secure=req.headers["x-forwarded-proto"]==="https"||Boolean(req.socket.encrypted);
+const value=COOKIE+"="+token+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400"+(secure?"; Secure":"");
+json(res,200,{ok:true},{ "Set-Cookie":value });return true;
+}
+if(req.method==="POST"&&url.pathname.startsWith("/api/jobs/")){
+if(!requestIsSameOrigin(req)){json(res,403,{error:"ORIGIN_REJECTED",message:"This request could not be verified. Refresh FileFlow and try again."});return true;}
+const owner=sessionFor(req);if(!owner){json(res,401,{error:"SESSION_REQUIRED",message:"Your temporary session expired. Refresh and upload again."});return true;}
+const operation=url.pathname.slice("/api/jobs/".length);
+if(!["pdf-rotate","pdf-extract-page"].includes(operation)){json(res,404,{error:"UNSUPPORTED_OPERATION",message:"This conversion is not available through the server API."});return true;}
+if(req.headers["content-type"]?.split(";")[0].trim()!=="application/pdf"){json(res,415,{error:"UNSUPPORTED_MEDIA_TYPE",message:"Upload one PDF using application/pdf."});return true;}
+if(Number(req.headers["content-length"])>limits.maxUploadBytes){json(res,413,{error:"FILE_SIZE_LIMIT",message:"This PDF exceeds the per-file upload limit."});return true;}
+const userUploads=uploadCounts.get(owner)||0;
+if(uploadsActive>=limits.globalConcurrentJobs||userUploads>=limits.perUserConcurrentJobs){json(res,429,{error:"UPLOAD_CAPACITY_FULL",message:"FileFlow is handling other uploads. Please retry in a few seconds.",retryAfterSeconds:5},{"Retry-After":"5"});return true;}
+uploadsActive++;uploadCounts.set(owner,userUploads+1);
+const id=createOpaqueId();let temp;
+try{
+await mkdir(tempRoot,{recursive:true,mode:0o700});
+temp=await createJobTempDirectory(id,{root:tempRoot});
+const inputPath=join(temp.path,"input.pdf"),outputPath=join(temp.path,"result.pdf");
+let received=0;
+const limiter=new Transform({transform(chunk,encoding,callback){received+=chunk.length;if(received>limits.maxUploadBytes){callback(Object.assign(new Error("Upload exceeds the per-file size limit."),{code:"FILE_SIZE_LIMIT"}));return;}callback(null,chunk);}});
+await pipeline(req,limiter,createWriteStream(inputPath,{flags:"wx",mode:0o600}));
+if(received<8)throw Object.assign(new Error("The uploaded PDF is empty or incomplete."),{code:"INVALID_FILE"});
+const signature=await headerBytes(inputPath);if(signature.subarray(0,5).toString("ascii")!=="%PDF-")throw Object.assign(new Error("The uploaded file is not a valid PDF."),{code:"INVALID_FILE"});
+const size=(await stat(inputPath)).size;
+const options=operation==="pdf-rotate"?{angle:Number(url.searchParams.get("angle")||90)}:{page:Number(url.searchParams.get("page")||1)};
+const job={id,owner,temp,status:"queued",createdAt:Date.now(),expiresAt:Date.now()+60*60*1000,outputPath,outputName:operation==="pdf-rotate"?"rotated.pdf":"page.pdf",error:null};
+const admitted=manager.submit({sessionId:owner,bytes:size,cpuIntensive:true,run:async({signal})=>{job.status="processing";const result=await runWorker({inputPath,outputPath,operation,options,maxInputBytes:limits.maxUploadBytes,maxOutputBytes:limits.maxBatchBytes,signal});job.status="completed";job.result=result;job.expiresAt=Date.now()+limits.resultTtlSeconds*1000;return result;}});
+if(!admitted.accepted){await temp.cleanup();json(res,admitted.code==="SESSION_LIMIT"?429:503,{error:admitted.code,message:admitted.message,retryAfterSeconds:admitted.retryAfterSeconds},{"Retry-After":String(admitted.retryAfterSeconds||5)});return true;}
+jobs.set(id,job);
+res.once("close",()=>{if(!res.writableEnded){manager.cancel(admitted.jobId,owner);void cleanup(job);}});
+try{await admitted.completion;}catch(error){job.status="failed";job.error=error.code||"CONVERSION_FAILED";await cleanup(job);if(!res.destroyed)json(res,error.code==="INVALID_OPTION"?400:error.code==="INVALID_DOCUMENT"||error.code==="FILE_SIZE_LIMIT"?422:500,{error:job.error,message:error.message||"The conversion failed. Your original file was not retained."});return true;}
+if(!res.destroyed)json(res,201,{jobId:id,status:"completed",downloadUrl:"/api/jobs/"+id+"/download",expiresAt:new Date(job.expiresAt).toISOString(),outputBytes:job.result.outputBytes});
+}catch(error){
+if(temp)await temp.cleanup();
+const code=error.code||"UPLOAD_FAILED",status=code==="FILE_SIZE_LIMIT"?413:code==="INVALID_FILE"?415:400;
+if(!res.destroyed)json(res,status,{error:code,message:error.message||"Upload failed. Please retry."});
+}finally{
+uploadsActive=Math.max(0,uploadsActive-1);const remaining=(uploadCounts.get(owner)||1)-1;if(remaining)uploadCounts.set(owner,remaining);else uploadCounts.delete(owner);
+}
+return true;
+}
+const match=url.pathname.match(/^\/api\/jobs\/([A-Za-z0-9_-]{40,64})(?:\/(download))?$/);
+if(req.method==="GET"&&match){
+const owner=sessionFor(req);if(!owner){json(res,401,{error:"SESSION_REQUIRED",message:"Your temporary session expired."});return true;}
+const job=jobs.get(match[1]);if(!job||!sameOwner(job.owner,owner)){json(res,404,{error:"JOB_NOT_FOUND",message:"This job is unavailable or has expired."});return true;}
+if(match[2]==="download"){
+if(job.status!=="completed"){json(res,409,{error:"JOB_NOT_READY",message:"The converted file is not ready yet."});return true;}
+let info;try{info=await stat(job.outputPath);}catch{await cleanup(job);json(res,410,{error:"RESULT_EXPIRED",message:"This result has expired. Upload the file again."});return true;}
+res.writeHead(200,{"Content-Type":"application/pdf","Content-Length":info.size,"Content-Disposition":contentDisposition(job.outputName),"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"});
+const stream=createReadStream(job.outputPath);stream.on("error",()=>{if(!res.headersSent)json(res,500,{error:"DOWNLOAD_FAILED",message:"The download failed. Retry before the result expires."});else res.destroy();});
+res.once("finish",()=>{void cleanup(job);});stream.pipe(res);return true;
+}
+json(res,200,{jobId:job.id,status:job.status,error:job.error,expiresAt:new Date(job.expiresAt).toISOString()});return true;
+}
+json(res,404,{error:"NOT_FOUND",message:"API route not found."});return true;
+}
+return {handle,manager,stats:()=>manager.stats(),async close(){closing=true;clearInterval(sweeper);manager.close();for(const job of jobs.values())await cleanup(job);sessions.clear();}};
+}
+export function createFileFlowServer(options){const api=createFileFlowApi(options);const server=http.createServer((req,res)=>{void api.handle(req,res).then(handled=>{if(!handled)json(res,404,{error:"NOT_FOUND"});}).catch(()=>json(res,500,{error:"INTERNAL_ERROR",message:"Unexpected server error."}));});return {server,api};}

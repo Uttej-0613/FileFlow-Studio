@@ -1,15 +1,22 @@
 # Multi-user processing and backpressure
 
-Status: resource policy, in-process bounded scheduler, metrics and isolated temporary-directory helper are implemented on the development branch. HTTP upload/download, actual conversions, browser flow and deployed load tests are not implemented. Four-user production capacity is NOT verified.
+Status: a real streaming single-PDF HTTP API now exists on the development branch for PDF rotation and single-page extraction. It uses the in-process scheduler, a worker-thread conversion engine, session-bound job ownership, ephemeral per-job directories, and streaming HTTP downloads. Automated integration tests exercise four independent clients and real PDF conversions. **This is not production or Render capacity verification.**
 
-## No permanent file storage
-No accounts, user folders, history, database, Redis, object storage or durable queue. Large-file processors may use unique per-job directories on ephemeral service disk. Delete scratch data after processing/download or expiry. On process restart, in-memory sessions/jobs are lost and scratch files may disappear; users receive an interruption response and must re-upload. No durable retry is promised. Every future status/download route must check both opaque job ID and owning anonymous session capability.
+## API contract
+- `GET /api/session` creates an anonymous, in-memory session and sets an HttpOnly, SameSite=Strict cookie. No account or persisted session exists.
+- `POST /api/jobs/pdf-rotate?angle=90` streams one `application/pdf` request body to ephemeral disk; angle accepts 90, 180 or 270.
+- `POST /api/jobs/pdf-extract-page?page=1` streams one PDF and extracts one page.
+- `GET /api/jobs/:jobId` returns status only to the owning session.
+- `GET /api/jobs/:jobId/download` streams the result only to the owning session, then deletes the job directory after a successful response.
+- Mutating requests require a same-origin Origin and `X-FileFlow-Request: 1`; there is no cross-origin CORS allowance.
 
-## Initial environment-configurable limits
+This milestone deliberately exposes only operations implemented by the server conversion worker. It does not pretend that the full browser tool catalogue is server-enabled. Batch/multi-file merge and image conversion endpoints remain future work.
+
+## Resource limits
 | Setting | Default |
 |---|---:|
 | Maximum file | 32 MiB |
-| Maximum files per batch | 5 |
+| Maximum files per batch (policy) | 5 |
 | Maximum batch bytes | 64 MiB |
 | Pending jobs per session | 2 |
 | Global active jobs | 4 |
@@ -18,25 +25,14 @@ No accounts, user folders, history, database, Redis, object storage or durable q
 | Processing timeout | 120 seconds |
 | Minimum free memory to dispatch | 96 MiB |
 | Maximum process RSS before pausing dispatch | 384 MiB |
-| Result/scratch retention target | 15 minutes maximum |
+| Result retention after conversion | 15 minutes |
 
-These are guardrails, not a measured host-capacity claim.
+No limit was increased for this milestone. Large uploads are streamed to disk; the PDF library itself requires a bounded in-memory document buffer during conversion, so per-file limits and CPU concurrency remain important.
 
-## Backpressure and memory
-The scheduler enforces per-session pending limits, global active limits, a bounded waiting queue and a separate CPU-intensive concurrency limit. Queue-full and per-session rejections are explicit and include a retry hint. Dispatch pauses when free memory is below its reserve or process RSS exceeds its ceiling, then rechecks periodically. Timed-out processors receive an AbortSignal. A processor that ignores cancellation continues occupying its slot until it actually exits.
+## Privacy and cleanup
+No database, Redis, object storage, permanent user-file storage, accounts, file history or durable queue. Uploaded files and outputs live in unique directories under an application-owned ephemeral temp root. Successful downloads delete the directory; failed jobs delete their files; abandoned completed results expire; process restarts lose sessions and jobs. Users must re-upload interrupted work. Job IDs alone are not authorization: every status/download checks the owning session hash. Unknown or cross-session jobs return 404.
 
-The future HTTP handler must count streamed bytes as chunks arrive; never trust client Content-Length or declared file size alone. Stream large uploads to isolated ephemeral job directories instead of buffering entire files. Use streaming converters and bounded parser/output limits. Validate completely before enqueueing. Never derive a filesystem path from a user filename.
+## Measurements and release gate
+The automated API test creates real PDFs, streams mixed small/large files from four independent HTTP clients, runs worker-thread conversions, verifies downloads and ownership isolation, and emits a test diagnostic with input sizes, wall time, process peak RSS, CPU, queue wait and conversion duration metrics. Additional tests cover invalid input isolation, oversized uploads and server responsiveness. These are local/CI integration measurements, not Render measurements.
 
-## Metrics
-The scheduler reports active/queued counts, peak observed RSS, accepted/rejected/completed/failed/timed-out totals, average queue wait and duration, approximate process CPU p50/p95, and a current memory snapshot. These are code-level process metrics; host CPU and real conversion latency must be measured on the deployed service.
-
-## Interruption and cleanup
-There is no persistent queue. Restart loses in-flight and queued jobs. Unknown jobs after restart must be treated as interrupted/expired and the user must re-upload. Stale temp-directory cleanup and download/TTL cleanup still need API integration. Cleanup must only remove application-owned directories.
-
-## Tests and release gate
-Automated tests simulate four independent sessions with mixed small/large declared byte sizes, plus session limits, queue saturation, memory-pressure deferral, timeout cancellation and temp-directory isolation. These are scheduler simulations, NOT actual multipart uploads or conversion benchmarks.
-
-Before claiming four-user capacity, implement streaming HTTP upload/download, real conversion handlers, anonymous session ownership checks and run four independent clients against the actual deployed service configuration. Record peak RAM/RSS, host CPU, queue wait p50/p95, conversion duration p50/p95, throughput and failure rate. Include restart, cross-session isolation, overload and download cleanup tests.
-
-## Render deployment
-Production FileFlow is currently a static site with no server-side CPU/RAM. It remains unchanged. This branch does not provision or deploy an API service. Server-assisted conversion requires a separate measured API service using ephemeral disk. Browser-local tools continue to run on the user's device.
+Before claiming four-user capacity, run the same suite against the actual Render Web Service plan and record host CPU/RAM, peak RSS, queue wait p50/p95, conversion duration p50/p95, throughput, failure rate, queue overload and restart behavior. The current production Render resource remains a static site and has no server-side CPU/RAM. No production deployment or paid service provisioning is performed by this branch change.
