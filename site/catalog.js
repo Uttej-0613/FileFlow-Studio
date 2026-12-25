@@ -14,9 +14,16 @@ export const tools = [
  ['count-words','Text','Word counter','Count words, characters and lines.','text'],
  ['change-case','Text','Change text case','Convert text to uppercase or lowercase.','text'],
  ['extract-summary','Text','Extractive summary','Select important sentences using local word-frequency scoring.','text'],
- ['workflow','Automation','Image workflows','Combine multiple image operations and reuse the recipe.','image']
+ ['workflow','Automation','Image workflows','Combine multiple image operations and reuse the recipe.','image'],
+ ['docx-to-pdf','Office','Word to PDF','Convert DOCX documents to PDF.','office'],
+ ['pptx-to-pdf','Office','PowerPoint to PDF','Convert PPTX presentations to PDF.','office'],
+ ['xlsx-to-pdf','Office','Excel to PDF','Convert XLSX workbooks to PDF.','office'],
+ ['odt-to-pdf','Office','ODT to PDF','Convert OpenDocument text files to PDF.','office'],
+ ['pdf-to-docx','Office','PDF to Word','Extract selectable PDF text into an editable DOCX file.','office'],
+ ['pdf-to-xlsx','Office','PDF to Excel','Extract selectable PDF text into an XLSX workbook.','office'],
+ ['pdf-to-pptx','Office','PDF to PowerPoint','Create editable-text slides from PDF pages.','office']
 ].map(([id,group,title,description,kind])=>({id,group,title,description,kind}));
-export const groups=['Images','PDF','Data','Text','Automation'];
+export const groups=['Images','PDF','Office','Data','Text','Automation'];
 const more = [
  ['merge-pdf','PDF','Merge PDF','Combine PDF documents in the selected order.','pdf'],
  ['split-pdf','PDF','Split PDF','Split selected pages into individual PDF files.','pdf'],
