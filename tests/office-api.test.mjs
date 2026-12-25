@@ -39,4 +39,11 @@ test("all seven Office conversion routes enforce MIME, sessions and output forma
  }
  const wrong=await fetch(url+"/api/jobs/docx-to-pdf",{method:"POST",headers:{...user.headers,"content-type":"application/pdf"},body:Buffer.from("%PDF-")});
  assert.equal(wrong.status,415);
+ const badOrigin=await fetch(url+"/api/jobs/docx-to-pdf",{method:"POST",headers:{...user.headers,origin:"https://evil.example","content-type":"application/vnd.openxmlformats-officedocument.wordprocessingml.document"},body:inputs["docx-to-pdf"][1]});
+ assert.equal(badOrigin.status,403);
+});
+test("office-client.js uses location.origin and no deleted staging URL",async()=>{
+ const clientSource=await readFile(new URL("../site/office-client.js",import.meta.url),"utf8");
+ assert.match(clientSource,/const API_BASE\s*=\s*location\.origin\s*;/);
+ assert.doesNotMatch(clientSource,/fileflow-office-staging\.onrender\.com/);
 });

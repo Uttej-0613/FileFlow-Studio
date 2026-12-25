@@ -2,7 +2,7 @@ import http from 'node:http';import {readFile} from 'node:fs/promises';import {f
 import {createFileFlowApi} from './server/api.mjs';
 const root=fileURLToPath(new URL('./site/',import.meta.url));const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.bcmap':'application/octet-stream','.pfb':'application/octet-stream','.ttf':'font/ttf','.icc':'application/octet-stream','.md':'text/plain; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8','.webmanifest':'application/manifest+json'};
 const port=Number(process.env.PORT||4174),api=createFileFlowApi();
-const frontendOrigin=process.env.FRONTEND_ORIGIN||'https://fileflow-tools.onrender.com';
+const frontendOrigin=process.env.FRONTEND_ORIGIN||'https://fileflow-studio.onrender.com';
 const server=http.createServer(async(req,res)=>{try{
  const origin=req.headers.origin;
  if(origin===frontendOrigin){
