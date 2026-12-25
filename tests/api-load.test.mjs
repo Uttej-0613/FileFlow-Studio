@@ -13,6 +13,7 @@ async function fixture(pages=2,padding=0){const doc=await PDFDocument.create();f
 async function start(options={}){const {server,api}=createFileFlowServer(options);await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));const url="http://127.0.0.1:"+server.address().port;return {server,api,url,async close(){await api.close();await new Promise(resolve=>server.close(resolve));}};}
 async function client(url){const r=await fetch(url+"/api/session");assert.equal(r.status,200);const cookie=r.headers.get("set-cookie").split(";")[0];return {cookie,headers:{cookie,origin:url,"x-fileflow-request":"1"}};}
 async function upload(url,user,file,operation="pdf-rotate"){const r=await fetch(url+"/api/jobs/"+operation,{method:"POST",headers:{...user.headers,"content-type":"application/pdf"},body:createReadStream(file),duplex:"half"});return {response:r,body:await r.json()};}
+async function waitForJob(url,user,id){for(let i=0;i<400;i++){const r=await fetch(url+"/api/jobs/"+id,{headers:user.headers});if(r.status!==200)throw Error("Job status endpoint returned "+r.status);const body=await r.json();if(["completed","failed","cancelled","expired"].includes(body.status))return body;await new Promise(resolve=>setTimeout(resolve,25));}throw Error("Job did not finish before the integration-test deadline.");}
 test("four independent clients stream mixed real PDF files, convert, isolate and download",async t=>{
 const root=await mkdtemp(join(tmpdir(),"fileflow-api-load-"));const app=await start({limits:{tempRoot:join(root,"server-tmp"),maxRssBytes:1024*1024*1024}});t.after(async()=>{await app.close();await rm(root,{recursive:true,force:true});});
 const inputs=[await fixture(2),await fixture(3,2*1024*1024),await fixture(1),await fixture(4,6*1024*1024)];
@@ -23,7 +24,7 @@ const pending=users.map((u,i)=>upload(app.url,u,paths[i],i%2?"pdf-extract-page":
 const health=await fetch(app.url+"/api/health");assert.equal(health.status,200);
 const results=await Promise.all(pending);
 const elapsedMs=Number(process.hrtime.bigint()-start)/1e6;
-for(const r of results){assert.equal(r.response.status,201,JSON.stringify(r.body));assert.equal(r.body.status,"completed");}
+for(const r of results){assert.equal(r.response.status,202,JSON.stringify(r.body));}\nconst statuses=await Promise.all(results.map((r,i)=>waitForJob(app.url,users[i],r.body.jobId)));assert.ok(statuses.every(s=>s.status==="completed"));
 const ids=results.map(r=>r.body.jobId);assert.equal(new Set(ids).size,4);
 const denied=await fetch(app.url+results[1].body.downloadUrl,{headers:users[0].headers});assert.equal(denied.status,404);
 const downloads=await Promise.all(results.map((r,i)=>fetch(app.url+r.body.downloadUrl,{headers:users[i].headers})));
@@ -66,7 +67,21 @@ const rejected=results.filter(x=>x.response.status===503);
 assert.ok(accepted.length>=2,"one active conversion and one queued conversion should be admitted");
 assert.ok(rejected.length>=1,"queue capacity must reject excess work");
 assert.ok(rejected.every(x=>x.body.error==="QUEUE_FULL"||x.body.error==="GLOBAL_CAPACITY_FULL"));
-for(let i=0;i<results.length;i++)if(results[i].response.status===201){const d=await fetch(app.url+results[i].body.downloadUrl,{headers:users[i].headers});assert.equal(d.status,200);await d.arrayBuffer();}
+for(let i=0;i<results.length;i++)if(results[i].response.status===202){const status=await waitForJob(app.url,users[i],results[i].body.jobId);assert.equal(status.status,"completed");const d=await fetch(app.url+results[i].body.downloadUrl,{headers:users[i].headers});assert.equal(d.status,200);await d.arrayBuffer();}
 const m=app.api.stats();assert.equal(m.failed,0);assert.equal(m.activeJobs,0);assert.equal(m.queuedJobs,0);
 t.diagnostic("FILEFLOW_QUEUE_BACKPRESSURE_REPORT "+JSON.stringify({clients:4,accepted:accepted.length,rejected:rejected.length,metrics:m}));
+});
+
+test("owner can cancel a real conversion and other sessions cannot cancel it",async t=>{
+const root=await mkdtemp(join(tmpdir(),"fileflow-api-cancel-"));
+const workerRunner=async args=>{await new Promise((resolve,reject)=>{const timer=setTimeout(resolve,5000);args.signal.addEventListener("abort",()=>{clearTimeout(timer);reject(args.signal.reason);},{once:true});});return runConversionWorker(args);};
+const app=await start({limits:{tempRoot:join(root,"server-tmp")},workerRunner});
+t.after(async()=>{await app.close();await rm(root,{recursive:true,force:true});});
+const file=join(root,"cancel.pdf");await writeFile(file,await fixture(2));
+const [owner,other]=await Promise.all([client(app.url),client(app.url)]);
+const submitted=await upload(app.url,owner,file);assert.equal(submitted.response.status,202);
+const forbidden=await fetch(app.url+"/api/jobs/"+submitted.body.jobId,{method:"DELETE",headers:other.headers});assert.equal(forbidden.status,404);
+const cancelled=await fetch(app.url+"/api/jobs/"+submitted.body.jobId,{method:"DELETE",headers:owner.headers});assert.equal(cancelled.status,202);
+const status=await waitForJob(app.url,owner,submitted.body.jobId);assert.equal(status.status,"cancelled");
+const health=await fetch(app.url+"/api/health");assert.equal(health.status,200);
 });

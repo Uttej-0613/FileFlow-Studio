@@ -6,8 +6,9 @@ Status: a real streaming single-PDF HTTP API now exists on the development branc
 - `GET /api/session` creates an anonymous, in-memory session and sets an HttpOnly, SameSite=Strict cookie. No account or persisted session exists.
 - `POST /api/jobs/pdf-rotate?angle=90` streams one `application/pdf` request body to ephemeral disk; angle accepts 90, 180 or 270.
 - `POST /api/jobs/pdf-extract-page?page=1` streams one PDF and extracts one page.
-- `GET /api/jobs/:jobId` returns status only to the owning session.
+- `GET /api/jobs/:jobId` returns status only to the owning session. Upload requests return `202 Accepted`; clients poll this route for `queued`, `processing`, `completed`, `failed` or `cancelled`.
 - `GET /api/jobs/:jobId/download` streams the result only to the owning session, then deletes the job directory after a successful response.
+- `DELETE /api/jobs/:jobId` cancels queued or active work only for the owning session; active worker threads are terminated.
 - Mutating requests require a same-origin Origin and `X-FileFlow-Request: 1`; there is no cross-origin CORS allowance.
 
 This milestone deliberately exposes only operations implemented by the server conversion worker. It does not pretend that the full browser tool catalogue is server-enabled. Batch/multi-file merge and image conversion endpoints remain future work.
@@ -33,6 +34,6 @@ No limit was increased for this milestone. Large uploads are streamed to disk; t
 No database, Redis, object storage, permanent user-file storage, accounts, file history or durable queue. This in-memory session and job model requires one API instance; do not horizontally scale it without introducing shared coordination (which would change the no-persistent-storage design). Uploaded files and outputs live in unique directories under an application-owned ephemeral temp root. Successful downloads delete the directory; failed jobs delete their files; abandoned completed results expire; process restarts lose sessions and jobs. Users must re-upload interrupted work. Job IDs alone are not authorization: every status/download checks the owning session hash. Unknown or cross-session jobs return 404.
 
 ## Measurements and release gate
-The automated API test creates real PDFs, streams mixed small/large files from four independent HTTP clients, runs worker-thread conversions, verifies downloads and ownership isolation, and emits a test diagnostic with input sizes, wall time, process peak RSS, CPU, queue wait and conversion duration metrics. Additional tests cover invalid input isolation, oversized uploads and server responsiveness. These are local/CI integration measurements, not Render measurements.
+The automated API test creates real PDFs, streams mixed small/large files from four independent HTTP clients, runs worker-thread conversions, verifies downloads and ownership isolation, and emits a test diagnostic with input sizes, wall time, process peak RSS, CPU, queue wait and conversion duration metrics. Additional tests cover invalid input isolation, owner-only cancellation, oversized uploads, real queue backpressure and server responsiveness. These are local/CI integration measurements, not Render measurements.
 
 Before claiming four-user capacity, run the same suite against the actual Render Web Service plan and record host CPU/RAM, peak RSS, queue wait p50/p95, conversion duration p50/p95, throughput, failure rate, queue overload and restart behavior. The current production Render resource remains a static site and has no server-side CPU/RAM. No production deployment or paid service provisioning is performed by this branch change.
