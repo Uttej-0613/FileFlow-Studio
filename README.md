@@ -78,7 +78,7 @@ See [docs/TESTING.md](docs/TESTING.md). Generated pages are version-controlled; 
 
 ## Privacy and limitations
 
-- No upload endpoint, tracking, accounts or external scripts. Ordinary static asset requests reach the host. Local storage holds theme, recently used tool IDs, and explicitly saved recipes only; no selected files. Static service worker caches only app assets. Browser cache can be evicted.
+- The existing production static site has no upload endpoint, tracking, accounts or external scripts. The optional development-branch API accepts PDF uploads only when self-hosted; it does not add accounts or permanent file storage. Ordinary static asset requests reach the host. Local storage holds theme, recently used tool IDs, and explicitly saved recipes only; no selected files. Static service worker caches only app assets. Browser cache can be evicted.
 - Static JPEG, PNG, WebP: 64 MiB per file, 100 MP input, 36 MP output canvas, 50 files / 200 MiB per batch. Large or malformed documents can still exhaust device memory. JPEG flattens alpha to white; re-encoding strips original EXIF but does not anonymize visual content.
 - PDF: 32 MiB per file, 100 pages per input, up to 20 files / 100 MiB input batch. Editing may not preserve forms, annotations, outlines, signatures or document-wide metadata. Compression rasterizes pages (destroys searchable text, hyperlinks, forms and signatures) and may increase size. Scanned PDF text extraction requires OCR separately. Encrypted PDF unsupported.
 - Text: UTF-8, 2 MiB input; output bounded to 16 MiB. CSV uses comma-delimited unique headers. CSV formula protection is on by default. Text-to-PDF supports Latin-script characters in the standard font.

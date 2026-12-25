@@ -20,7 +20,7 @@ This milestone deliberately exposes only operations implemented by the server co
 | Maximum files per batch (policy) | 5 |
 | Maximum batch bytes | 64 MiB |
 | Pending jobs per session | 2 |
-| Global active jobs | 4 |\n| Concurrent streaming uploads | 4 |
+| Global active jobs | 4 |\n| Concurrent streaming uploads | 4 |\n| Queue wait timeout | 30 seconds |
 | CPU-intensive active jobs | 2 |
 | Waiting queue | 16 |
 | Processing timeout | 120 seconds |
