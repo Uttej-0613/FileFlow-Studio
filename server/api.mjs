@@ -4,17 +4,18 @@ import {Worker} from "node:worker_threads";
 import {createReadStream,createWriteStream} from "node:fs";
 import {mkdir,open,stat,readdir,rm} from "node:fs/promises";
 import {join,resolve,basename} from "node:path";
-import {Transform} from "node:stream";
-import {pipeline} from "node:stream/promises";
+import {once} from "node:events";
+import {finished} from "node:stream/promises";
 import {limits as defaultLimits} from "./config.mjs";
 import {ResourceManager} from "./resource-manager.mjs";
 import {createOpaqueId,createOpaqueToken,hashToken,safeFilename} from "./security.mjs";
-import {createJobTempDirectory} from "./temp-files.mjs";
+import {createJobTempDirectory,cleanupStaleTempDirectories} from "./temp-files.mjs";
+import {timingSafeEqual} from "node:crypto";
 
 const COOKIE="ff_session";
 const json=(res,status,data,extra={})=>{if(res.headersSent)return;res.writeHead(status,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff",...extra});res.end(JSON.stringify(data));};
 const cookieValue=req=>{const item=(req.headers.cookie||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(COOKIE+"="));return item?item.slice(COOKIE.length+1):"";};
-const sameOwner=(a,b)=>{if(!a||!b)return false;const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&x.length>0&&x.equals(y);};
+const sameOwner=(a,b)=>{if(!a||!b)return false;const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&x.length>0&&timingSafeEqual(x,y);};
 function requestIsSameOrigin(req){const origin=req.headers.origin;if(!origin)return false;try{return new URL(origin).host===req.headers.host&&req.headers["x-fileflow-request"]==="1";}catch{return false;}}
 function contentDisposition(name){return "attachment; filename=\""+safeFilename(name).replace(/["\\]/g,"_")+"\"";}
 async function headerBytes(path){const handle=await open(path,"r");try{const b=Buffer.alloc(16);const {bytesRead}=await handle.read(b,0,b.length,0);return b.subarray(0,bytesRead);}finally{await handle.close();}}
@@ -33,13 +34,14 @@ if(signal.aborted)abort();
 export function createFileFlowApi({limits:overrides={},snapshot,pollIntervalMs=250}={}){
 const limits={...defaultLimits,...overrides};
 const tempRoot=resolve(limits.tempRoot||join(os.tmpdir(),"fileflow-studio-v2"));
+void cleanupStaleTempDirectories(tempRoot).catch(()=>{});
 const sessions=new Map(),jobs=new Map(),uploadCounts=new Map();
 let uploadsActive=0;
 const manager=new ResourceManager(limits,{...(snapshot?{snapshot}:{}),pollIntervalMs});
 let closing=false;
 const sessionFor=req=>{const token=cookieValue(req);if(!token)return null;let id;try{id=hashToken(token);}catch{return null;}const record=sessions.get(id);if(!record||record.expiresAt<Date.now()){sessions.delete(id);return null;}record.expiresAt=Date.now()+24*60*60*1000;return id;};
 const cleanup=async job=>{if(job.cleaned)return;job.cleaned=true;try{await job.temp.cleanup();}catch{}jobs.delete(job.id);};
-const sweep=async()=>{const now=Date.now();for(const [id,s] of sessions)if(s.expiresAt<now)sessions.delete(id);for(const job of jobs.values())if(job.expiresAt<now){if(job.status==="queued"||job.status==="processing")manager.cancel(id,job.owner);await cleanup(job);}};
+const sweep=async()=>{const now=Date.now();for(const [id,s] of sessions)if(s.expiresAt<now)sessions.delete(id);for(const job of jobs.values())if(job.expiresAt<now){if(job.status==="queued"||job.status==="processing")manager.cancel(job.schedulerId,job.owner);await cleanup(job);}};
 const sweeper=setInterval(()=>{void sweep();},30_000);sweeper.unref?.();
 async function handle(req,res){
 const url=new URL(req.url,"http://fileflow.local");
@@ -69,8 +71,9 @@ await mkdir(tempRoot,{recursive:true,mode:0o700});
 temp=await createJobTempDirectory(id,{root:tempRoot});
 const inputPath=join(temp.path,"input.pdf"),outputPath=join(temp.path,"result.pdf");
 let received=0;
-const limiter=new Transform({transform(chunk,encoding,callback){received+=chunk.length;if(received>limits.maxUploadBytes){callback(Object.assign(new Error("Upload exceeds the per-file size limit."),{code:"FILE_SIZE_LIMIT"}));return;}callback(null,chunk);}});
-await pipeline(req,limiter,createWriteStream(inputPath,{flags:"wx",mode:0o600}));
+const sink=createWriteStream(inputPath,{flags:"wx",mode:0o600});let oversized=false;
+try{for await(const chunk of req){received+=chunk.length;if(received>limits.maxUploadBytes){oversized=true;continue;}if(!sink.write(chunk))await once(sink,"drain");}sink.end();await finished(sink);}catch(error){sink.destroy();throw error;}
+if(oversized)throw Object.assign(new Error("Upload exceeds the per-file size limit."),{code:"FILE_SIZE_LIMIT"});
 if(received<8)throw Object.assign(new Error("The uploaded PDF is empty or incomplete."),{code:"INVALID_FILE"});
 const signature=await headerBytes(inputPath);if(signature.subarray(0,5).toString("ascii")!=="%PDF-")throw Object.assign(new Error("The uploaded file is not a valid PDF."),{code:"INVALID_FILE"});
 const size=(await stat(inputPath)).size;
@@ -78,7 +81,7 @@ const options=operation==="pdf-rotate"?{angle:Number(url.searchParams.get("angle
 const job={id,owner,temp,status:"queued",createdAt:Date.now(),expiresAt:Date.now()+60*60*1000,outputPath,outputName:operation==="pdf-rotate"?"rotated.pdf":"page.pdf",error:null};
 const admitted=manager.submit({sessionId:owner,bytes:size,cpuIntensive:true,run:async({signal})=>{job.status="processing";const result=await runWorker({inputPath,outputPath,operation,options,maxInputBytes:limits.maxUploadBytes,maxOutputBytes:limits.maxBatchBytes,signal});job.status="completed";job.result=result;job.expiresAt=Date.now()+limits.resultTtlSeconds*1000;return result;}});
 if(!admitted.accepted){await temp.cleanup();json(res,admitted.code==="SESSION_LIMIT"?429:503,{error:admitted.code,message:admitted.message,retryAfterSeconds:admitted.retryAfterSeconds},{"Retry-After":String(admitted.retryAfterSeconds||5)});return true;}
-jobs.set(id,job);
+job.schedulerId=admitted.jobId;jobs.set(id,job);
 res.once("close",()=>{if(!res.writableEnded){manager.cancel(admitted.jobId,owner);void cleanup(job);}});
 try{await admitted.completion;}catch(error){job.status="failed";job.error=error.code||"CONVERSION_FAILED";await cleanup(job);if(!res.destroyed)json(res,error.code==="INVALID_OPTION"?400:error.code==="INVALID_DOCUMENT"||error.code==="FILE_SIZE_LIMIT"?422:500,{error:job.error,message:error.message||"The conversion failed. Your original file was not retained."});return true;}
 if(!res.destroyed)json(res,201,{jobId:id,status:"completed",downloadUrl:"/api/jobs/"+id+"/download",expiresAt:new Date(job.expiresAt).toISOString(),outputBytes:job.result.outputBytes});
