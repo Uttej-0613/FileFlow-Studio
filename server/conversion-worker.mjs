@@ -20,5 +20,5 @@ const out=await PDFDocument.create();const [copied]=await out.copyPages(doc,[pag
 }else throw Object.assign(new Error("Unsupported conversion operation."),{code:"UNSUPPORTED_OPERATION"});
 if(output.byteLength>workerData.maxOutputBytes)throw Object.assign(new Error("Converted output exceeds the output size limit."),{code:"OUTPUT_SIZE_LIMIT"});
 await writeFile(workerData.outputPath,output,{flag:"wx",mode:0o600});
-parentPort.postMessage({ok:true,outputBytes:output.byteLength,pageCount:workerData.operation==="pdf-extract-page"?1:count});parentPort.close();
+parentPort.postMessage({ok:true,outputBytes:output.byteLength,pageCount:workerData.operation==="pdf-extract-page"?1:count});
 }catch(error){parentPort.postMessage({ok:false,code:error.code||"CONVERSION_FAILED",message:error.message||"Conversion failed."});parentPort.close();}
