@@ -45,3 +45,15 @@ const [badStatus,goodStatus]=await Promise.all([waitForJob(app.url,a,badResult.b
 assert.equal(badStatus.status,"failed");assert.equal(goodStatus.status,"completed");
 const cross=await fetch(app.url+goodResult.body.downloadUrl,{headers:a.headers});assert.equal(cross.status,404);
 const own=await fetch(app.url+goodResult.body.downloadUrl,{headers:b.headers});assert.equal(own.status,200);await own.arrayBuffer();
+
+test("completed results expire automatically without leaving temporary files",async t=>{
+const root=await mkdtemp(join(tmpdir(),"fileflow-api-expiry-"));
+const app=await start({limits:{tempRoot:join(root,"server-tmp"),resultTtlSeconds:1},sweepIntervalMs:20});
+t.after(async()=>{await app.close();await rm(root,{recursive:true,force:true});});
+const file=join(root,"expire.pdf");await writeFile(file,await fixture(2));
+const user=await client(app.url),job=await upload(app.url,user,file);assert.equal(job.response.status,202);
+const status=await waitForJob(app.url,user,job.body.jobId);assert.equal(status.status,"completed");
+await new Promise(resolve=>setTimeout(resolve,100));
+const expired=await fetch(app.url+"/api/jobs/"+job.body.jobId,{headers:user.headers});assert.equal(expired.status,404);
+const dirs=await import("node:fs/promises").then(m=>m.readdir(join(root,"server-tmp")));assert.equal(dirs.length,0);
+});

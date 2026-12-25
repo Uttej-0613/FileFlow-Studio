@@ -21,7 +21,7 @@ function contentDisposition(name){return "attachment; filename=\""+safeFilename(
 async function headerBytes(path){const handle=await open(path,"r");try{const b=Buffer.alloc(16);const {bytesRead}=await handle.read(b,0,b.length,0);return b.subarray(0,bytesRead);}finally{await handle.close();}}
 export function runConversionWorker({inputPath,outputPath,operation,options,maxInputBytes,maxOutputBytes,signal}){
 return new Promise((resolve,reject)=>{
-const worker=new Worker(new URL("./conversion-worker.mjs",import.meta.url),{workerData:{inputPath,outputPath,operation,options,maxInputBytes,maxOutputBytes}});
+const worker=new Worker(new URL("./conversion-worker.mjs",import.meta.url),{workerData:{inputPath,outputPath,operation,options,maxInputBytes,maxOutputBytes},resourceLimits:{maxOldGenerationSizeMb:128,maxYoungGenerationSizeMb:32,stackSizeMb:4}});
 let settled=false;const finish=(error,value)=>{if(settled)return;settled=true;signal.removeEventListener("abort",abort);void worker.terminate().catch(()=>{});error?reject(error):resolve(value);};
 const abort=()=>{worker.terminate().finally(()=>finish(Object.assign(new Error("Conversion cancelled."),{code:"JOB_CANCELLED"})));};
 signal.addEventListener("abort",abort,{once:true});
@@ -31,7 +31,7 @@ worker.once("exit",code=>{if(!settled&&code!==0)finish(Object.assign(new Error("
 if(signal.aborted)abort();
 });
 }
-export function createFileFlowApi({limits:overrides={},snapshot,pollIntervalMs=250,workerRunner=runConversionWorker}={}){
+export function createFileFlowApi({limits:overrides={},snapshot,pollIntervalMs=250,sweepIntervalMs=30000,workerRunner=runConversionWorker}={}){
 const limits={...defaultLimits,...overrides};
 const tempRoot=resolve(limits.tempRoot||join(os.tmpdir(),"fileflow-studio-v2"));
 const startupCleanup=cleanupStaleTempDirectories(tempRoot,{olderThanMs:0});
@@ -43,7 +43,7 @@ const sessionFor=req=>{const token=cookieValue(req);if(!token)return null;let id
 const removeTemp=async job=>{if(job.cleaned)return;job.cleaned=true;try{await job.temp.cleanup();}catch{}};
 const cleanup=async job=>{await removeTemp(job);jobs.delete(job.id);};
 const sweep=async()=>{const now=Date.now();for(const [id,s] of sessions)if(s.expiresAt<now)sessions.delete(id);for(const job of jobs.values())if(job.expiresAt<now){if(job.status==="queued"||job.status==="processing")manager.cancel(job.schedulerId,job.owner);await cleanup(job);}};
-const sweeper=setInterval(()=>{void sweep();},30_000);sweeper.unref?.();
+const sweeper=setInterval(()=>{void sweep();},sweepIntervalMs);sweeper.unref?.();
 async function handle(req,res){
 const url=new URL(req.url,"http://fileflow.local");
 if(!url.pathname.startsWith("/api/"))return false;
