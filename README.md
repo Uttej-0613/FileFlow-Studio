@@ -47,9 +47,13 @@ py -3.12 -m venv .venv
 
 The desktop companion has seven separate tabs: merge, extract/reorder, split, rotate, compress, PDF-to-text and image OCR. Tkinter is included in standard Windows Python; on Linux install the distribution’s Python Tk package if needed. The CLI also supports `split input.pdf -o pages.zip` and `extract-text input.pdf -o text.txt`. `select` supports extraction and reordering. PDF-to-text extracts embedded text only; it does not OCR scanned PDFs. `compress` compresses page content streams, not embedded images, and may not reduce file size. The companion rejects encrypted PDFs and refuses to overwrite an existing file. Use a separate output filename. Complex PDF forms, annotations, signatures, accessibility tags and bookmarks may not survive page copying; verify results before relying on them. Treat untrusted files with care and keep local dependencies updated.
 
+## Optional self-hosted server API (development branch)
+
+The `upgrade/v2-foundation` branch includes an optional Node HTTP API served by `npm start`. It currently supports streamed PDF rotation and single-page extraction, asynchronous job status, owner-checked downloads and cancellation. Files are written only to isolated ephemeral job directories and removed after successful download, failure or expiry. Sessions and queue state exist only in process memory. A restart interrupts jobs; clients must re-upload. The full browser tool catalogue is not yet exposed through this API.
+
 ## Deployment
 
-The existing Render static service builds `main` with `npm run check` and publishes `site/`. No new hosted resources are needed. Generated library assets are assembled at build time (not committed); all browser dependencies are served from the same origin. GitHub Pages deployment via Actions is also supported under a repository subpath.
+The existing Render production resource is a static site and remains browser-only; it does not run this API. A separate Render Web Service would be required to host the development-branch API. No service has been provisioned and no deployment has been performed. Generated library assets are assembled at build time (not committed); browser dependencies are served from the same origin. GitHub Pages deployment via Actions is also supported under a repository subpath.
 
 ## Architecture
 
@@ -78,7 +82,7 @@ See [docs/TESTING.md](docs/TESTING.md). Generated pages are version-controlled; 
 
 ## Privacy and limitations
 
-- No upload endpoint, tracking, accounts or external scripts. Ordinary static asset requests reach the host. Local storage holds theme, recently used tool IDs, and explicitly saved recipes only; no selected files. Static service worker caches only app assets. Browser cache can be evicted.
+- The existing production static site has no upload endpoint, tracking, accounts or external scripts. The optional development-branch API accepts PDF uploads only when self-hosted; it does not add accounts or permanent file storage. Ordinary static asset requests reach the host. Local storage holds theme, recently used tool IDs, and explicitly saved recipes only; no selected files. Static service worker caches only app assets. Browser cache can be evicted.
 - Static JPEG, PNG, WebP: 64 MiB per file, 100 MP input, 36 MP output canvas, 50 files / 200 MiB per batch. Large or malformed documents can still exhaust device memory. JPEG flattens alpha to white; re-encoding strips original EXIF but does not anonymize visual content.
 - PDF: 32 MiB per file, 100 pages per input, up to 20 files / 100 MiB input batch. Editing may not preserve forms, annotations, outlines, signatures or document-wide metadata. Compression rasterizes pages (destroys searchable text, hyperlinks, forms and signatures) and may increase size. Scanned PDF text extraction requires OCR separately. Encrypted PDF unsupported.
 - Text: UTF-8, 2 MiB input; output bounded to 16 MiB. CSV uses comma-delimited unique headers. CSV formula protection is on by default. Text-to-PDF supports Latin-script characters in the standard font.
