@@ -1,7 +1,8 @@
-import os from "node:os";
+import os from "node:os";\nimport {readFileSync} from "node:fs";
 import {createOpaqueId} from "./security.mjs";
 const clock=()=>performance.now();
-export function readResourceSnapshot(){return {freeMemoryBytes:os.freemem(),totalMemoryBytes:os.totalmem(),rssBytes:process.memoryUsage().rss};}
+function readLimit(path){try{const value=readFileSync(path,"utf8").trim();if(value==="max")return null;const parsed=Number(value);return Number.isSafeInteger(parsed)&&parsed>0?parsed:null;}catch{return null;}}
+export function readResourceSnapshot(){const rssBytes=process.memoryUsage().rss,hostFree=os.freemem();const limit=readLimit("/sys/fs/cgroup/memory.max");const current=readLimit("/sys/fs/cgroup/memory.current");const cgroupFree=limit!==null&&current!==null?Math.max(0,limit-current):null;return {freeMemoryBytes:cgroupFree===null?hostFree:Math.min(hostFree,cgroupFree),totalMemoryBytes:limit??os.totalmem(),rssBytes};}
 export class ResourceManager{
 #limits;#snapshot;#queue=[];#active=new Map();#pending=new Map();#cpu=0;#timer;
 #metrics={accepted:0,rejected:0,completed:0,failed:0,timedOut:0,peakRssBytes:0,totalQueueWaitMs:0,totalDurationMs:0,cpuSamples:[]};
