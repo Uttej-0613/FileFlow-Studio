@@ -27,11 +27,11 @@ const abort=()=>{worker.terminate().finally(()=>finish(Object.assign(new Error("
 signal.addEventListener("abort",abort,{once:true});
 worker.once("message",message=>{if(message.ok)finish(null,message);else finish(Object.assign(new Error(message.message),{code:message.code}));});
 worker.once("error",error=>finish(error));
-worker.once("exit",code=>{if(!settled&&code!==0)finish(Object.assign(new Error("Conversion worker exited unexpectedly."),{code:"WORKER_FAILED"}));});
+worker.once("exit",code=>{if(!settled)finish(Object.assign(new Error(code===0?"Conversion worker exited without a result.":"Conversion worker exited unexpectedly."),{code:"WORKER_FAILED"}));});
 if(signal.aborted)abort();
 });
 }
-export function createFileFlowApi({limits:overrides={},snapshot,pollIntervalMs=250,sweepIntervalMs=30000,workerRunner=runConversionWorker}={}){
+export function createFileFlowApi({limits:overrides={},snapshot,pollIntervalMs=50,sweepIntervalMs=30000,workerRunner=runConversionWorker}={}){
 const limits={...defaultLimits,...overrides};
 const tempRoot=resolve(limits.tempRoot||join(os.tmpdir(),"fileflow-studio-v2"));
 const startupCleanup=cleanupStaleTempDirectories(tempRoot,{olderThanMs:0});
