@@ -11,6 +11,7 @@ import {ResourceManager} from "./resource-manager.mjs";
 import {createOpaqueId,createOpaqueToken,hashToken,safeFilename} from "./security.mjs";
 import {createJobTempDirectory,cleanupStaleTempDirectories} from "./temp-files.mjs";
 import {timingSafeEqual} from "node:crypto";
+import {runOfficeConversion} from "./office-worker.mjs";
 
 const COOKIE="ff_session";
 const json=(res,status,data,extra={})=>{if(res.headersSent)return;res.writeHead(status,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff",...extra});res.end(JSON.stringify(data));};
@@ -31,7 +32,7 @@ worker.once("exit",code=>{if(!settled)finish(Object.assign(new Error(code===0?"C
 if(signal.aborted)abort();
 });
 }
-export function createFileFlowApi({limits:overrides={},snapshot,pollIntervalMs=50,sweepIntervalMs=30000,workerRunner=runConversionWorker}={}){
+export function createFileFlowApi({limits:overrides={},snapshot,pollIntervalMs=50,sweepIntervalMs=30000,workerRunner=runConversionWorker,officeRunner=runOfficeConversion}={}){
 const limits={...defaultLimits,...overrides};
 const tempRoot=resolve(limits.tempRoot||join(os.tmpdir(),"fileflow-studio-v2"));
 const startupCleanup=cleanupStaleTempDirectories(tempRoot,{olderThanMs:0});
@@ -61,8 +62,11 @@ if(req.method==="POST"&&url.pathname.startsWith("/api/jobs/")){
 if(!requestIsSameOrigin(req)){req.resume();json(res,403,{error:"ORIGIN_REJECTED",message:"This request could not be verified. Refresh FileFlow and try again."},{"Connection":"close"});return true;}
 const owner=sessionFor(req);if(!owner){req.resume();json(res,401,{error:"SESSION_REQUIRED",message:"Your temporary session expired. Refresh and upload again."},{"Connection":"close"});return true;}
 const operation=url.pathname.slice("/api/jobs/".length);
-if(!["pdf-rotate","pdf-extract-page"].includes(operation)){req.resume();json(res,404,{error:"UNSUPPORTED_OPERATION",message:"This conversion is not available through the server API."},{"Connection":"close"});return true;}
-if(req.headers["content-type"]?.split(";")[0].trim()!=="application/pdf"){req.resume();json(res,415,{error:"UNSUPPORTED_MEDIA_TYPE",message:"Upload one PDF using application/pdf."},{"Connection":"close"});return true;}
+const officeOperations=["docx-to-pdf","pptx-to-pdf","xlsx-to-pdf","odt-to-pdf","pdf-to-docx","pdf-to-xlsx","pdf-to-pptx"];
+if(!["pdf-rotate","pdf-extract-page",...officeOperations].includes(operation)){req.resume();json(res,404,{error:"UNSUPPORTED_OPERATION",message:"This conversion is not available through the server API."},{"Connection":"close"});return true;}
+const isPdfInput=operation.startsWith("pdf-");
+const expectedType=isPdfInput||operation.startsWith("pdf-")?"application/pdf":({"docx-to-pdf":"application/vnd.openxmlformats-officedocument.wordprocessingml.document","pptx-to-pdf":"application/vnd.openxmlformats-officedocument.presentationml.presentation","xlsx-to-pdf":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","odt-to-pdf":"application/vnd.oasis.opendocument.text"}[operation]);
+if(req.headers["content-type"]?.split(";")[0].trim()!==expectedType){req.resume();json(res,415,{error:"UNSUPPORTED_MEDIA_TYPE",message:"The uploaded file type does not match this conversion."},{"Connection":"close"});return true;}
 if(Number(req.headers["content-length"])>limits.maxUploadBytes){req.resume();json(res,413,{error:"FILE_SIZE_LIMIT",message:"This PDF exceeds the per-file upload limit."},{"Connection":"close"});return true;}
 const userUploads=uploadCounts.get(owner)||0;
 if(uploadsActive>=limits.maxConcurrentUploads||userUploads+manager.pendingFor(owner)>=limits.perUserConcurrentJobs){json(res,429,{error:"UPLOAD_CAPACITY_FULL",message:"FileFlow is handling other uploads. Please retry in a few seconds.",retryAfterSeconds:5},{"Retry-After":"5"});return true;}
@@ -73,18 +77,23 @@ const id=createOpaqueId();let temp;
 try{
 await mkdir(tempRoot,{recursive:true,mode:0o700});
 temp=await createJobTempDirectory(id,{root:tempRoot});
-const inputPath=join(temp.path,"input.pdf"),outputPath=join(temp.path,"result.pdf");
+const inputExt=isPdfInput?"pdf":({"docx-to-pdf":"docx","pptx-to-pdf":"pptx","xlsx-to-pdf":"xlsx","odt-to-pdf":"odt"}[operation]);
+const outputExt=operation.endsWith("-to-pdf")||operation.startsWith("pdf-")?"pdf":operation.slice("pdf-to-".length);
+const inputPath=join(temp.path,"input."+inputExt),outputPath=join(temp.path,"result."+outputExt);
 let received=0;
 const sink=createWriteStream(inputPath,{flags:"wx",mode:0o600});const sinkDone=finished(sink);sink.on("error",()=>{});let oversized=false;
 try{for await(const chunk of req){received+=chunk.length;if(received>limits.maxUploadBytes){oversized=true;continue;}if(!sink.write(chunk))await once(sink,"drain");}sink.end();await sinkDone;}catch(error){sink.destroy();await sinkDone.catch(()=>{});throw error;}
 if(oversized)throw Object.assign(new Error("Upload exceeds the per-file size limit."),{code:"FILE_SIZE_LIMIT"});
 if(received<8)throw Object.assign(new Error("The uploaded PDF is empty or incomplete."),{code:"INVALID_FILE"});
-const signature=await headerBytes(inputPath);if(signature.subarray(0,5).toString("ascii")!=="%PDF-")throw Object.assign(new Error("The uploaded file is not a valid PDF."),{code:"INVALID_FILE"});
+const signature=await headerBytes(inputPath);
+if(isPdfInput?signature.subarray(0,5).toString("ascii")!=="%PDF-":signature.subarray(0,2).toString("ascii")!=="PK")throw Object.assign(new Error("The uploaded file signature does not match the selected format."),{code:"INVALID_FILE"});
 const size=(await stat(inputPath)).size;
 const options=operation==="pdf-rotate"?{angle:Number(url.searchParams.get("angle")||90)}:{page:Number(url.searchParams.get("page")||1)};
 releaseUploadReservation();
-const job={id,owner,temp,status:"queued",createdAt:Date.now(),expiresAt:Date.now()+60*60*1000,outputPath,outputName:operation==="pdf-rotate"?"rotated.pdf":"page.pdf",error:null};
-const admitted=manager.submit({sessionId:owner,bytes:size,cpuIntensive:true,run:async({signal})=>{job.status="processing";const result=await workerRunner({inputPath,outputPath,operation,options,maxInputBytes:limits.maxUploadBytes,maxOutputBytes:limits.maxBatchBytes,signal});job.status="completed";job.result=result;job.expiresAt=Date.now()+limits.resultTtlSeconds*1000;return result;}});
+const outputNames={"pdf-rotate":"rotated.pdf","pdf-extract-page":"page.pdf","docx-to-pdf":"converted.pdf","pptx-to-pdf":"converted.pdf","xlsx-to-pdf":"converted.pdf","odt-to-pdf":"converted.pdf","pdf-to-docx":"converted.docx","pdf-to-xlsx":"converted.xlsx","pdf-to-pptx":"converted.pptx"};
+const outputMimes={"pdf":"application/pdf","docx":"application/vnd.openxmlformats-officedocument.wordprocessingml.document","xlsx":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","pptx":"application/vnd.openxmlformats-officedocument.presentationml.presentation"};
+const job={id,owner,temp,status:"queued",createdAt:Date.now(),expiresAt:Date.now()+60*60*1000,outputPath,outputName:outputNames[operation],outputMime:outputMimes[outputExt],error:null};
+const admitted=manager.submit({sessionId:owner,bytes:size,cpuIntensive:true,run:async({signal})=>{job.status="processing";const runner=officeOperations.includes(operation)?officeRunner:workerRunner;const result=await runner({inputPath,outputPath,operation,options,maxInputBytes:limits.maxUploadBytes,maxOutputBytes:limits.maxBatchBytes,signal});job.status="completed";job.result=result;job.expiresAt=Date.now()+limits.resultTtlSeconds*1000;return result;}});
 if(!admitted.accepted){await temp.cleanup();json(res,admitted.code==="SESSION_LIMIT"?429:503,{error:admitted.code,message:admitted.message,retryAfterSeconds:admitted.retryAfterSeconds},{"Retry-After":String(admitted.retryAfterSeconds||5)});return true;}
 job.schedulerId=admitted.jobId;jobs.set(id,job);
 res.once("close",()=>{if(!res.writableEnded){manager.cancel(admitted.jobId,owner);void cleanup(job);}});
@@ -115,7 +124,7 @@ const job=jobs.get(match[1]);if(!job||!sameOwner(job.owner,owner)){json(res,404,
 if(match[2]==="download"){
 if(job.status!=="completed"){json(res,409,{error:"JOB_NOT_READY",message:"The converted file is not ready yet."});return true;}
 let info;try{info=await stat(job.outputPath);}catch{await cleanup(job);json(res,410,{error:"RESULT_EXPIRED",message:"This result has expired. Upload the file again."});return true;}
-res.writeHead(200,{"Content-Type":"application/pdf","Content-Length":info.size,"Content-Disposition":contentDisposition(job.outputName),"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"});
+res.writeHead(200,{"Content-Type":job.outputMime||"application/pdf","Content-Length":info.size,"Content-Disposition":contentDisposition(job.outputName),"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"});
 const stream=createReadStream(job.outputPath);stream.on("error",()=>{if(!res.headersSent)json(res,500,{error:"DOWNLOAD_FAILED",message:"The download failed. Retry before the result expires."});else res.destroy();});
 res.once("finish",()=>{void cleanup(job);});stream.pipe(res);return true;
 }
