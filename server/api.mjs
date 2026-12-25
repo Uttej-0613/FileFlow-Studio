@@ -34,7 +34,7 @@ if(signal.aborted)abort();
 export function createFileFlowApi({limits:overrides={},snapshot,pollIntervalMs=250}={}){
 const limits={...defaultLimits,...overrides};
 const tempRoot=resolve(limits.tempRoot||join(os.tmpdir(),"fileflow-studio-v2"));
-void cleanupStaleTempDirectories(tempRoot).catch(()=>{});
+void cleanupStaleTempDirectories(tempRoot,{olderThanMs:0}).catch(()=>{});
 const sessions=new Map(),jobs=new Map(),uploadCounts=new Map();
 let uploadsActive=0;
 const manager=new ResourceManager(limits,{...(snapshot?{snapshot}:{}),pollIntervalMs});
@@ -63,7 +63,7 @@ if(!["pdf-rotate","pdf-extract-page"].includes(operation)){json(res,404,{error:"
 if(req.headers["content-type"]?.split(";")[0].trim()!=="application/pdf"){json(res,415,{error:"UNSUPPORTED_MEDIA_TYPE",message:"Upload one PDF using application/pdf."});return true;}
 if(Number(req.headers["content-length"])>limits.maxUploadBytes){json(res,413,{error:"FILE_SIZE_LIMIT",message:"This PDF exceeds the per-file upload limit."});return true;}
 const userUploads=uploadCounts.get(owner)||0;
-if(uploadsActive>=limits.globalConcurrentJobs||userUploads>=limits.perUserConcurrentJobs){json(res,429,{error:"UPLOAD_CAPACITY_FULL",message:"FileFlow is handling other uploads. Please retry in a few seconds.",retryAfterSeconds:5},{"Retry-After":"5"});return true;}
+if(uploadsActive>=limits.globalConcurrentJobs||userUploads+manager.pendingFor(owner)>=limits.perUserConcurrentJobs){json(res,429,{error:"UPLOAD_CAPACITY_FULL",message:"FileFlow is handling other uploads. Please retry in a few seconds.",retryAfterSeconds:5},{"Retry-After":"5"});return true;}
 uploadsActive++;uploadCounts.set(owner,userUploads+1);
 const id=createOpaqueId();let temp;
 try{
@@ -71,8 +71,8 @@ await mkdir(tempRoot,{recursive:true,mode:0o700});
 temp=await createJobTempDirectory(id,{root:tempRoot});
 const inputPath=join(temp.path,"input.pdf"),outputPath=join(temp.path,"result.pdf");
 let received=0;
-const sink=createWriteStream(inputPath,{flags:"wx",mode:0o600});let oversized=false;
-try{for await(const chunk of req){received+=chunk.length;if(received>limits.maxUploadBytes){oversized=true;continue;}if(!sink.write(chunk))await once(sink,"drain");}sink.end();await finished(sink);}catch(error){sink.destroy();throw error;}
+const sink=createWriteStream(inputPath,{flags:"wx",mode:0o600});const sinkDone=finished(sink);sink.on("error",()=>{});let oversized=false;
+try{for await(const chunk of req){received+=chunk.length;if(received>limits.maxUploadBytes){oversized=true;continue;}if(!sink.write(chunk))await once(sink,"drain");}sink.end();await sinkDone;}catch(error){sink.destroy();await sinkDone.catch(()=>{});throw error;}
 if(oversized)throw Object.assign(new Error("Upload exceeds the per-file size limit."),{code:"FILE_SIZE_LIMIT"});
 if(received<8)throw Object.assign(new Error("The uploaded PDF is empty or incomplete."),{code:"INVALID_FILE"});
 const signature=await headerBytes(inputPath);if(signature.subarray(0,5).toString("ascii")!=="%PDF-")throw Object.assign(new Error("The uploaded file is not a valid PDF."),{code:"INVALID_FILE"});

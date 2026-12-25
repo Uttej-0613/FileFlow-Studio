@@ -17,7 +17,9 @@ const inputs=[await fixture(2),await fixture(3,2*1024*1024),await fixture(1),awa
 const paths=[];for(let i=0;i<inputs.length;i++){const p=join(root,"client-"+i+".pdf");await writeFile(p,inputs[i]);paths.push(p);}
 const users=await Promise.all(Array.from({length:4},()=>client(app.url)));
 const start=process.hrtime.bigint();
-const results=await Promise.all(users.map((u,i)=>upload(app.url,u,paths[i],i%2?"pdf-extract-page":"pdf-rotate")));
+const pending=users.map((u,i)=>upload(app.url,u,paths[i],i%2?"pdf-extract-page":"pdf-rotate"));
+const health=await fetch(app.url+"/api/health");assert.equal(health.status,200);
+const results=await Promise.all(pending);
 const elapsedMs=Number(process.hrtime.bigint()-start)/1e6;
 for(const r of results){assert.equal(r.response.status,201,JSON.stringify(r.body));assert.equal(r.body.status,"completed");}
 const ids=results.map(r=>r.body.jobId);assert.equal(new Set(ids).size,4);
@@ -27,6 +29,7 @@ for(const d of downloads){assert.equal(d.status,200);const bytes=Buffer.from(awa
 await new Promise(resolve=>setTimeout(resolve,50));
 const metrics=app.api.stats();assert.equal(metrics.completed,4);assert.equal(metrics.failed,0);assert.ok(metrics.peakRssBytes>0);assert.ok(metrics.durationP50Ms>0);assert.ok(metrics.cpuPercentP50>=0);assert.ok(metrics.queueWaitP95Ms>=0);assert.equal(metrics.activeJobs,0);
 for(const r of results){const status=await fetch(app.url+"/api/jobs/"+r.body.jobId,{headers:users[results.indexOf(r)].headers});assert.equal(status.status,404);}
+const tempEntries=await import("node:fs/promises").then(m=>m.readdir(join(root,"server-tmp")));assert.equal(tempEntries.length,0);
 t.diagnostic("FILEFLOW_REAL_FILE_FOUR_CLIENT_REPORT "+JSON.stringify({clients:4,inputBytes:inputs.map(x=>x.length),uploadAndConversionWallMs:elapsedMs,metrics}));
 });
 test("a malformed PDF fails independently and cannot expose another user's result",async t=>{
