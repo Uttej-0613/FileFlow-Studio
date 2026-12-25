@@ -67,7 +67,7 @@ if(!["pdf-rotate","pdf-extract-page",...officeOperations].includes(operation)){r
 const isPdfInput=operation.startsWith("pdf-");
 const expectedType=isPdfInput||operation.startsWith("pdf-")?"application/pdf":({"docx-to-pdf":"application/vnd.openxmlformats-officedocument.wordprocessingml.document","pptx-to-pdf":"application/vnd.openxmlformats-officedocument.presentationml.presentation","xlsx-to-pdf":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","odt-to-pdf":"application/vnd.oasis.opendocument.text"}[operation]);
 if(req.headers["content-type"]?.split(";")[0].trim()!==expectedType){req.resume();json(res,415,{error:"UNSUPPORTED_MEDIA_TYPE",message:"The uploaded file type does not match this conversion."},{"Connection":"close"});return true;}
-if(Number(req.headers["content-length"])>limits.maxUploadBytes){req.resume();json(res,413,{error:"FILE_SIZE_LIMIT",message:"This PDF exceeds the per-file upload limit."},{"Connection":"close"});return true;}
+if(Number(req.headers["content-length"])>limits.maxUploadBytes){req.resume();json(res,413,{error:"FILE_SIZE_LIMIT",message:"This file exceeds the per-file upload limit."},{"Connection":"close"});return true;}
 const userUploads=uploadCounts.get(owner)||0;
 if(uploadsActive>=limits.maxConcurrentUploads||userUploads+manager.pendingFor(owner)>=limits.perUserConcurrentJobs){json(res,429,{error:"UPLOAD_CAPACITY_FULL",message:"FileFlow is handling other uploads. Please retry in a few seconds.",retryAfterSeconds:5},{"Retry-After":"5"});return true;}
 uploadsActive++;uploadCounts.set(owner,userUploads+1);
@@ -84,7 +84,7 @@ let received=0;
 const sink=createWriteStream(inputPath,{flags:"wx",mode:0o600});const sinkDone=finished(sink);sink.on("error",()=>{});let oversized=false;
 try{for await(const chunk of req){received+=chunk.length;if(received>limits.maxUploadBytes){oversized=true;continue;}if(!sink.write(chunk))await once(sink,"drain");}sink.end();await sinkDone;}catch(error){sink.destroy();await sinkDone.catch(()=>{});throw error;}
 if(oversized)throw Object.assign(new Error("Upload exceeds the per-file size limit."),{code:"FILE_SIZE_LIMIT"});
-if(received<8)throw Object.assign(new Error("The uploaded PDF is empty or incomplete."),{code:"INVALID_FILE"});
+if(received<8)throw Object.assign(new Error("The uploaded file is empty or incomplete."),{code:"INVALID_FILE"});
 const signature=await headerBytes(inputPath);
 if(isPdfInput?signature.subarray(0,5).toString("ascii")!=="%PDF-":signature.subarray(0,2).toString("ascii")!=="PK")throw Object.assign(new Error("The uploaded file signature does not match the selected format."),{code:"INVALID_FILE"});
 const size=(await stat(inputPath)).size;
