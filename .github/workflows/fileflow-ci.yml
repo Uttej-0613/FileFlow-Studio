@@ -19,3 +19,10 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run build
       - run: npm test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fileflow-generated-site
+          path: |
+            site/index.html
+            site/sw.js
+          if-no-files-found: error
