@@ -17,7 +17,7 @@ const COOKIE="ff_session";
 const json=(res,status,data,extra={})=>{if(res.headersSent)return;res.writeHead(status,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff",...extra});res.end(JSON.stringify(data));};
 const cookieValue=req=>{const item=(req.headers.cookie||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(COOKIE+"="));return item?item.slice(COOKIE.length+1):"";};
 const sameOwner=(a,b)=>{if(!a||!b)return false;const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&x.length>0&&timingSafeEqual(x,y);};
-function requestIsSameOrigin(req){const origin=req.headers.origin;if(!origin)return false;try{return new URL(origin).host===req.headers.host&&req.headers["x-fileflow-request"]==="1";}catch{return false;}}
+function requestIsSameOrigin(req){const origin=req.headers.origin;if(!origin||req.headers["x-fileflow-request"]!=="1")return false;try{const allowed=process.env.FRONTEND_ORIGIN;if(allowed)return new URL(origin).origin===new URL(allowed).origin;return new URL(origin).host===req.headers.host;}catch{return false;}}
 function contentDisposition(name){return "attachment; filename=\""+safeFilename(name).replace(/["\\]/g,"_")+"\"";}
 async function headerBytes(path){const handle=await open(path,"r");try{const b=Buffer.alloc(16);const {bytesRead}=await handle.read(b,0,b.length,0);return b.subarray(0,bytesRead);}finally{await handle.close();}}
 export function runConversionWorker({inputPath,outputPath,operation,options,maxInputBytes,maxOutputBytes,signal}){
