@@ -40,6 +40,10 @@ def office_to_pdf():
         produced = outdir / (src.stem + ".pdf")
         if run.returncode or not produced.exists():
             raise RuntimeError((run.stderr or run.stdout or "LibreOffice conversion failed.")[-1200:])
+        import fitz
+        with fitz.open(produced) as pdf:
+            if pdf.is_encrypted or not 1 <= len(pdf) <= MAX_PAGES:
+                raise ValueError("Converted PDF must contain 1–100 pages.")
         if produced != dst:
             produced.replace(dst)
     finally:
@@ -68,8 +72,14 @@ def pdf_to_office():
         for page_no, page in enumerate(doc, 1):
             ws = wb.active if page_no == 1 else wb.create_sheet()
             ws.title = f"Page {page_no}"
-            lines = [line.strip() for line in page.get_text("text").splitlines() if line.strip()]
-            for line in lines: ws.append([line])
+            tables = page.find_tables().tables
+            if tables:
+                for table in tables:
+                    for row in table.extract(): ws.append([str(cell or "") for cell in row])
+                    ws.append([])
+            else:
+                lines = [line.strip() for line in page.get_text("text").splitlines() if line.strip()]
+                for line in lines: ws.append([line])
             ws.column_dimensions["A"].width = 100
         wb.save(dst)
     elif OP == "pdf-to-pptx":
