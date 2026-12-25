@@ -1,5 +1,5 @@
 import {bytesLabel} from './core.js';
-const API_BASE=['localhost','127.0.0.1'].includes(location.hostname)?location.origin:'https://fileflow-office-staging.onrender.com';
+const API_BASE=location.origin;
 const apiPath=path=>API_BASE+path;
 const $=id=>document.getElementById(id);
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
