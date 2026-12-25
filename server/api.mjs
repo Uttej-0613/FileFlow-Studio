@@ -23,7 +23,7 @@ export function runConversionWorker({inputPath,outputPath,operation,options,maxI
 return new Promise((resolve,reject)=>{
 const worker=new Worker(new URL("./conversion-worker.mjs",import.meta.url),{workerData:{inputPath,outputPath,operation,options,maxInputBytes,maxOutputBytes},resourceLimits:{maxOldGenerationSizeMb:128,maxYoungGenerationSizeMb:32,stackSizeMb:4}});
 let settled=false;const finish=(error,value)=>{if(settled)return;settled=true;signal.removeEventListener("abort",abort);void worker.terminate().catch(()=>{});error?reject(error):resolve(value);};
-const abort=()=>{worker.terminate().finally(()=>finish(Object.assign(new Error("Conversion cancelled."),{code:"JOB_CANCELLED"})));};
+const abort=()=>{const timedOut=signal.reason?.message==="Processing timed out";finish(Object.assign(new Error(timedOut?"Processing timed out. Please retry with a smaller PDF.":"Conversion cancelled."),{code:timedOut?"PROCESSING_TIMEOUT":"JOB_CANCELLED"}));};
 signal.addEventListener("abort",abort,{once:true});
 worker.once("message",message=>{if(message.ok)finish(null,message);else finish(Object.assign(new Error(message.message),{code:message.code}));});
 worker.once("error",error=>finish(error));
