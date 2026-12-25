@@ -40,7 +40,8 @@ let uploadsActive=0;
 const manager=new ResourceManager(limits,{...(snapshot?{snapshot}:{}),pollIntervalMs});
 let closing=false;
 const sessionFor=req=>{const token=cookieValue(req);if(!token)return null;let id;try{id=hashToken(token);}catch{return null;}const record=sessions.get(id);if(!record||record.expiresAt<Date.now()){sessions.delete(id);return null;}record.expiresAt=Date.now()+24*60*60*1000;return id;};
-const cleanup=async job=>{if(job.cleaned)return;job.cleaned=true;try{await job.temp.cleanup();}catch{}jobs.delete(job.id);};
+const removeTemp=async job=>{if(job.cleaned)return;job.cleaned=true;try{await job.temp.cleanup();}catch{}};
+const cleanup=async job=>{await removeTemp(job);jobs.delete(job.id);};
 const sweep=async()=>{const now=Date.now();for(const [id,s] of sessions)if(s.expiresAt<now)sessions.delete(id);for(const job of jobs.values())if(job.expiresAt<now){if(job.status==="queued"||job.status==="processing")manager.cancel(job.schedulerId,job.owner);await cleanup(job);}};
 const sweeper=setInterval(()=>{void sweep();},30_000);sweeper.unref?.();
 async function handle(req,res){
@@ -84,8 +85,9 @@ const admitted=manager.submit({sessionId:owner,bytes:size,cpuIntensive:true,run:
 if(!admitted.accepted){await temp.cleanup();json(res,admitted.code==="SESSION_LIMIT"?429:503,{error:admitted.code,message:admitted.message,retryAfterSeconds:admitted.retryAfterSeconds},{"Retry-After":String(admitted.retryAfterSeconds||5)});return true;}
 job.schedulerId=admitted.jobId;jobs.set(id,job);
 res.once("close",()=>{if(!res.writableEnded){manager.cancel(admitted.jobId,owner);void cleanup(job);}});
-try{await admitted.completion;}catch(error){job.status="failed";job.error=error.code||"CONVERSION_FAILED";await cleanup(job);if(!res.destroyed)json(res,error.code==="INVALID_OPTION"?400:error.code==="INVALID_DOCUMENT"||error.code==="FILE_SIZE_LIMIT"?422:error.code==="RESOURCE_PRESSURE"?503:500,{error:job.error,message:error.message||"The conversion failed. Your original file was not retained."});return true;}
-if(!res.destroyed)json(res,201,{jobId:id,status:"completed",downloadUrl:"/api/jobs/"+id+"/download",expiresAt:new Date(job.expiresAt).toISOString(),outputBytes:job.result.outputBytes});
+admitted.completion.then(async result=>{if(job.status==="cancelled")return;job.status="completed";job.result=result;job.expiresAt=Date.now()+limits.resultTtlSeconds*1000;},async error=>{if(job.status!=="cancelled"){job.status=error.code==="JOB_CANCELLED"?"cancelled":"failed";job.error=error.code||"CONVERSION_FAILED";job.errorMessage=error.message||"Conversion failed.";job.expiresAt=Date.now()+limits.resultTtlSeconds*1000;}await removeTemp(job);}).catch(()=>{});
+json(res,202,{jobId:id,status:job.status,statusUrl:"/api/jobs/"+id,downloadUrl:"/api/jobs/"+id+"/download",expiresAt:new Date(job.expiresAt).toISOString()});
+return true;
 }catch(error){
 if(temp)await temp.cleanup();
 const code=error.code||"UPLOAD_FAILED",status=code==="FILE_SIZE_LIMIT"?413:code==="INVALID_FILE"?415:400;
